@@ -1,8 +1,10 @@
 # Local appearance in the owned experience
 
-**Published and visibly verified in normal Roblox Player, 1 December 2026.** The selected outfit appears locally in Sky Rush Obby, and later compatible selections now sync automatically. Version 40 includes automatic updates and replication-completeness fixes. See [OUTFIT_SYNC.md](OUTFIT_SYNC.md) for operation and architecture.
+**Published and visibly verified in normal Roblox Player, 1 December 2026.** The selected outfit appears locally in Sky Rush Obby, and later compatible selections now sync automatically. Version 40 added automatic updates and replication-completeness fixes; version 51 adds an immediate selection read and an owner-only loading cover with asset preloading. See [OUTFIT_SYNC.md](OUTFIT_SYNC.md) for operation and architecture.
 
 The user explicitly authorized publishing the creator scripts. Public experience metadata and an authenticated Studio check confirmed ownership. The installer checked the target place, universe, signed-in Studio account, and existing script sources. This solution applies to that owned experience; the universal proxy path for other creators' games remains unresolved.
+
+The latest fresh live test verified the subsequently selected 17-item black outfit with white wings after restarting a stopped sync watcher. The loading cover cleared after the renderer-ready event. See `diagnostics/owned-game-sync/join-readiness/live-result.json`. The earlier three-change test below remains historical evidence; the current selection is the user’s newer outfit.
 
 ## Implementation
 
@@ -13,7 +15,7 @@ The user explicitly authorized publishing the creator scripts. Public experience
 - `studio/LocalAvatarPreview.client.luau` applies the latest complete source on spawn or selection change and provides an **Outfit: On/Off** button. It preserves the working visual while a replacement is incomplete and cancels obsolete applications.
 - `prepare_owned_game_preview.py` exports configurations, importable scripts, and isolated native test fixtures. `prepare_outfit_sync_install.py` prepares a guarded source upgrade with rollback. Neither publishes automatically.
 
-Production adds `ServerScriptService.LocalAvatarSource` and `StarterPlayer.StarterPlayerScripts.LocalAvatarPreview`, with their data, validation, and visual modules. Fixture-only test controls are not installed in the actual experience. The sync store is separate from gameplay stores; account avatars and purchases are not saved.
+Production adds `ServerScriptService.LocalAvatarSource` and `StarterPlayer.StarterPlayerScripts.LocalAvatarPreview`, with their data, validation, and visual modules, plus `ReplicatedFirst.LocalAvatarJoin` with its owner configuration. Fixture-only test controls are not installed in the actual experience. The sync store is separate from gameplay stores; account avatars and purchases are not saved.
 
 ## Validation and evidence
 

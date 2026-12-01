@@ -23,7 +23,7 @@ The main relay is `session_currency_proxy.py`. The older `roblox_proxy.py` uses 
 
 ## Current status
 
-**Automatic outfit updates now work locally in normal Roblox Player in the owned game.** Version 40 is published, and three later selection changes were visibly verified in the same Stage 17 session without rejoining or republishing. The original selected winged outfit is restored. See [automatic outfit sync](docs/OUTFIT_SYNC.md) and [owned-game appearance](docs/OWNED_GAME_APPEARANCE.md). Arbitrary-game proxy rendering remains unresolved.
+**Automatic outfit updates now work locally in normal Roblox Player in the owned game.** Version 40 is published, and three later selection changes were visibly verified in the same Stage 17 session without rejoining or republishing. The original winged outfit was restored for that test; the user has since selected a newer look. Version 51 adds an immediate stored-selection read and a loading cover with asset preloading. A fresh live join verified the latest 17-item black outfit with white wings after the sync watcher was restored. See [automatic outfit sync](docs/OUTFIT_SYNC.md) and [owned-game appearance](docs/OWNED_GAME_APPEARANCE.md). Arbitrary-game proxy rendering remains unresolved.
 
 Documentation snapshot: **1 December 2026**. The latest Mac regression suite completed with **273 tests, OK, 18 skipped** for unavailable fixtures. Native fixtures cover lifecycle, animation, toggling, incomplete replication, and outfit changes; live Player screenshots separately verify three automatic changes. Live toggle and respawn checks remain unverified. See the [appearance investigation](docs/APPEARANCE_INVESTIGATION.md) for the distinction between creator-installed rendering and the unresolved game-connection proxy path.
 
@@ -40,7 +40,7 @@ Start `./start_currency_edit.sh --simulate-inventory --simulate-purchases` and k
 | Universal bodies and dynamic heads in games | Complete arbitrary-game proxy replacement is not implemented. Creator-installed success does not establish universal support. |
 | Body preview development | Offline R15 rigid/R6 CharacterMesh candidates integrated; supported Studio Korblox comparison and native R6/R15 cases passed. No experimental body packets sent to Player. |
 | Local headshots | A limited neutral head/accessory renderer exists; it is not Roblox's complete official renderer. |
-| Seamless first visible spawn | Not implemented or measured as achieved. |
+| Join appearance readiness | Version 51 preloads the owner’s outfit behind a loading cover. Native tests verify the selected fingerprint at release; a live join verifies readiness event order and the resulting outfit. Zero network delay and first-frame video timing are not established. |
 | Respawning and arbitrary game switching | Universal correctness has not been verified. |
 
 This documentation is a design/setup snapshot, not a live runtime status page. A separate launch request can enable the proxy. Saved PID/status files can be stale; inspect live processes before treating them as current state.

@@ -12,11 +12,21 @@ The upgraded server polls the outfit key every five seconds while the owner is p
 
 Uploads take time to start Studio, verify ownership, and confirm storage; asset loading adds further delay. An editor selection is not an instantaneous game update. Invalid metadata, a different active account, unavailable assets, a failed upload, or an incompatible rig do not establish a working new outfit. The last working visual remains where validation can preserve it.
 
+## Join readiness and watcher recovery
+
+Version **51** adds an immediate uncached selection read when the owner joins, instead of waiting for the first five-second poll. The client preloads the selected visual assets. An owner-only `ReplicatedFirst` loading screen stays over the first game view until the complete outfit is attached and ready. It has a continue button after eight seconds and a 45-second timeout, so a failed asset cannot trap the player behind the cover. This follows Roblox's documented [custom loading screen](https://create.roblox.com/docs/players/loading-screens) approach.
+
+The native fixture verified that the cover released with the selected fingerprint and content-ready state, followed by two outfit changes and two player generations. The fresh live Player test separately verified the current 17-item black outfit with white wings. Its join-cover release marker followed the renderer-ready marker by 73 milliseconds. This verifies event ordering and the resulting visible outfit; no first-frame video measurement or zero network delay is claimed.
+
+The uploader still needs time to store a newly equipped selection. A selection that is still uploading is not yet available to the game. The join cover prevents revealing an incomplete loaded outfit; it cannot predict a future upload. The five-second polling loop remains for changes while playing.
+
+During publication the watcher was intentionally stopped. An automatic approval-review usage limit blocked its restart, leaving an older stored outfit even after the local editor changed. After native access became available, the watcher was restarted, the latest exact selection was uploaded and verified, and a fresh live game join showed that selection. The proxy and watcher were left running. Recovery and join evidence is in `diagnostics/owned-game-sync/join-readiness/live-result.json` and `live-current-outfit.png`.
+
 ## Installation and operation
 
 `prepare_outfit_sync_install.py` prepares a guarded upgrade of the two previously reviewed scripts. It verifies the exact place, universe, creator, signed-in Studio account, and existing script/module sources. Changed or unknown sources are preserved. If the staged replacement fails partway, it restores the previous sources. It never publishes by itself.
 
-The one-time upgrade is installed and published as version 40. Native macOS automation permission is working, and live dynamic updates have passed. Subsequent outfit changes require no manual Studio editing or publishing.
+The latest upgrade is installed and published as version 51. Native macOS automation permission is working, and live dynamic updates have passed. Subsequent outfit changes require no manual Studio editing or publishing.
 
 `diagnostics/owned-game-sync/settings.json` enables automatic watcher startup alongside inventory/purchase simulation. Start the normal workflow with:
 
