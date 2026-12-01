@@ -1,0 +1,9 @@
+# Python 3.12; includes the HTTP relay, offline appearance tools, and renderer.
+# Decoder source trees are separate dependencies (see docs/MACOS.md).
+mitmproxy==11.1.3
+aioquic==1.2.0
+zstandard==0.23.0
+numpy==2.3.5
+Pillow==12.0.0
+DracoPy==2.2.0
+psutil==7.0.0

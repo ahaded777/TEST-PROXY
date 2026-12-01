@@ -1,0 +1,183 @@
+"""Experimental receive-only accessory packet rewrite for a verified local session."""
+import hashlib
+import json
+import time
+from pathlib import Path
+from aioquic.buffer import Buffer
+from aioquic.quic.crypto import CryptoPair
+from aioquic.quic.packet import pull_ack_frame
+from aioquic.tls import CipherSuite
+
+ROOT=Path(__file__).resolve().parent
+
+
+def vint(value):
+    for size,limit,flag in ((1,64,0),(2,16384,0x4000),(4,1073741824,0x80000000),(8,1<<62,0xc000000000000000)):
+        if value<limit:return (value|flag).to_bytes(size,'big')
+    raise ValueError('QUIC varint outside range')
+
+
+def frames(payload):
+    buf=Buffer(data=payload)
+    while not buf.eof():
+        start=buf.tell(); kind=buf.pull_uint_var(); data=None
+        if kind in (0,1,0x1e):pass
+        elif kind in (2,3):
+            pull_ack_frame(buf)
+            if kind==3:
+                for _ in range(3):buf.pull_uint_var()
+        elif kind==4:
+            for _ in range(3):buf.pull_uint_var()
+        elif kind in (5,0x11,0x15):
+            for _ in range(2):buf.pull_uint_var()
+        elif kind==6:
+            buf.pull_uint_var();buf.pull_bytes(buf.pull_uint_var())
+        elif kind==7:buf.pull_bytes(buf.pull_uint_var())
+        elif 8<=kind<=15:
+            buf.pull_uint_var()
+            if kind&4:buf.pull_uint_var()
+            length=buf.pull_uint_var() if kind&2 else buf.capacity-buf.tell()
+            buf.pull_bytes(length)
+        elif kind in (0x10,0x12,0x13,0x14,0x16,0x17,0x19):buf.pull_uint_var()
+        elif kind==0x18:
+            buf.pull_uint_var();buf.pull_uint_var();buf.pull_bytes(buf.pull_uint8()+16)
+        elif kind in (0x1a,0x1b):buf.pull_bytes(8)
+        elif kind in (0x1c,0x1d):
+            buf.pull_uint_var()
+            if kind==0x1c:buf.pull_uint_var()
+            buf.pull_bytes(buf.pull_uint_var())
+        elif kind in (0x30,0x31):
+            length=buf.pull_uint_var() if kind==0x31 else buf.capacity-buf.tell()
+            data=buf.pull_bytes(length)
+        else:raise ValueError(f'Unsupported QUIC frame {kind:#x}')
+        yield start,buf.tell(),kind,data
+
+
+def append_accessories(plaintext,accessories,flow_id=5,max_growth=1400):
+    if accessories[:1]!=b'\xc3' or accessories[-1:]!=b'\0':raise ValueError('Invalid accessory message envelope')
+    for start,end,kind,data in frames(plaintext):
+        if data is None:continue
+        inner=Buffer(data=data)
+        flow,sequence=inner.pull_uint_var(),inner.pull_uint_var()
+        flags=inner.pull_uint8()
+        position=inner.tell(); app=data[position:]
+        if flow!=flow_id or flags or app[:1]!=b'\xc3' or app[-1:]!=b'\0':continue
+        replacement=data[:position]+app[:-1]+accessories[1:]
+        frame=b'\x31'+vint(len(replacement))+replacement
+        updated=plaintext[:start]+frame+plaintext[end:]
+        if len(updated)-len(plaintext)>max_growth:continue
+        # Verify the complete transport framing remains readable.
+        list(frames(updated))
+        return updated
+    return None
+
+
+class GameSkinRelay:
+    def __init__(self):
+        self.path=ROOT/'diagnostics/game-skin-plan.json'
+        self.mtime=None;self.plan=None;self.contexts={};self.expected={};self.sent=False;self.identity=None
+        self.payloads=[];self.batch_index=0
+
+    def status(self,phase,**extra):
+        now=time.monotonic()
+        armed=(self.plan or {}).get('preparation_armed_monotonic')
+        (ROOT/'diagnostics/game-skin-status.json').write_text(json.dumps({
+            'phase':phase,'experimental':True,'receive_only':True,'sent':self.sent,
+            'appearance_verified':False,
+            'observed_monotonic':now,
+            'seconds_since_plan_armed':round(max(0,now-armed),6) if isinstance(armed,(int,float)) else None,
+            'first_visible_frame_measured':False,**extra},indent=2))
+
+    def load(self):
+        try:mtime=self.path.stat().st_mtime_ns
+        except FileNotFoundError:return False
+        if mtime==self.mtime:return bool(self.plan and self.plan.get('enabled'))
+        plan=json.loads(self.path.read_text())
+        if plan.get('execution_scope') in ('offline_body_preview','offline_full_avatar_graph') or plan.get('added_body_parts') or plan.get('body_preview'):
+            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.sent=False;self.identity=None
+            self.status('body_preview_blocked',appearance_verified=False,
+                reason='Offline body plans cannot be sent; native validation and explicit approval are required')
+            return False
+        if not plan.get('enabled'):
+            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.identity=None
+            self.expected={};self.sent=False;self.batch_index=0
+            self.status('disabled',reason=plan.get('reason','plan_disabled'))
+            return False
+        if plan.get('unsupported_selected_assets') or plan.get('deferred_model_assets'):
+            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.expected={}
+            self.sent=False;self.identity=None;self.batch_index=0
+            self.status('incomplete_appearance_blocked',appearance_verified=False,
+                unsupported_asset_count=len(plan.get('unsupported_selected_assets',[])),
+                deferred_model_count=len(plan.get('deferred_model_assets',[])),
+                reason='The selected outfit is incomplete; a partial plan cannot be applied')
+            return False
+        payloads=[bytes.fromhex(value) for value in plan.get('payloads_hex',[plan['payload_hex']])]
+        identity=plan['client_random']+hashlib.sha256(b''.join(payloads)).hexdigest()
+        if identity==self.identity:
+            self.mtime=mtime;self.plan=plan;return True
+        keyfile=Path(plan['keys_file']).resolve()
+        if not keyfile.is_relative_to((ROOT/'diagnostics/game-udp').resolve()):raise ValueError('Session key path outside diagnostic captures')
+        contexts={}
+        suite=CipherSuite[plan.get('cipher_suite','AES_256_GCM_SHA384')]
+        for line in keyfile.read_text().splitlines():
+            label,random,secret=line.split()
+            if random!=plan['client_random']:continue
+            if label not in ('CLIENT_TRAFFIC_SECRET_0','SERVER_TRAFFIC_SECRET_0'):continue
+            client=label.startswith('CLIENT')
+            pair=CryptoPair()
+            # Both contexts are set so aioquic can advance key phases safely.
+            for context in (pair.recv,pair.send):context.setup(cipher_suite=suite,secret=bytes.fromhex(secret),version=1)
+            contexts[client]=pair
+        if False not in contexts:raise ValueError('Verified server traffic secret is required')
+        self.contexts=contexts;self.expected={key=='True':value for key,value in plan['expected_packet_numbers'].items()}
+        self.identity=identity;self.plan=plan;self.sent=False;self.mtime=mtime
+        self.payloads=payloads;self.batch_index=0
+        self.status('armed',accessory_count=len(plan['added_accessories']),
+                    clothing_count=len(plan.get('added_clothing',[])),
+                    emote_count=len(plan.get('added_emotes',[])),batch_count=len(payloads))
+        return True
+
+    def process(self,flow,message):
+        original=message.content
+        try:
+            if not self.load() or self.sent or message.from_client:return original
+            if tuple(flow.server_conn.address)!=tuple(self.plan['peer']):return original
+            if len(original)<4:return original
+            offset=original[3] if original[:3]==b'\x01\0\0' else 0
+            packet=original[offset:]
+            if not packet or packet[0]&128 or not packet[0]&64:return original
+            pair=self.contexts[False]
+            cid_length=int(self.plan.get('server_cid_length',20))
+            expected=self.expected.get(False,0)
+            header,payload,pn=None,None,None
+            # Counter seeds come from the authenticated capture. A short backlog
+            # is covered when a diagnostic snapshot predates the live packet.
+            plain_header,truncated=pair.recv.hp.remove(packet,1+cid_length)
+            window=1<<(8*((plain_header[0]&3)+1))
+            for delta in (0,window,-window,2*window,-2*window,4*window,8*window,16*window,32*window,64*window,128*window,256*window):
+                try:
+                    header,payload,pn=pair.decrypt_packet(packet,1+cid_length,max(0,expected+delta))
+                    break
+                except Exception:continue
+            if payload is None:return original
+            self.expected[False]=pn+1
+            addition=self.payloads[self.batch_index]
+            updated=append_accessories(payload,addition,int(self.plan.get('datagram_flow_id',5)),
+                                       1452-len(original))
+            if updated is None:return original
+            encoded=pair.recv.encrypt_packet(header,updated,pn)
+            if len(encoded)+offset>1452:return original
+            # Re-decrypt with the same validated context before exposing bytes.
+            _,check,check_pn,_=pair.recv.decrypt_packet(encoded,1+cid_length,pn)
+            if check!=updated or check_pn!=pn:raise ValueError('Re-encryption verification failed')
+            self.batch_index+=1;self.sent=self.batch_index==len(self.payloads)
+            self.status('sent' if self.sent else 'sending',packet_number=pn,accessory_count=len(self.plan['added_accessories']),
+                        clothing_count=len(self.plan.get('added_clothing',[])),
+                        emote_count=len(self.plan.get('added_emotes',[])),
+                        added_bytes=len(encoded)-len(packet),appearance_verified=False,
+                        sent_batches=self.batch_index,batch_count=len(self.payloads))
+            print(f'[LOCAL GAME SKINS] Sent receive-only appearance batch {self.batch_index}/{len(self.payloads)}; visual acceptance unverified',flush=True)
+            return original[:offset]+encoded
+        except Exception as error:
+            self.status('error',error=type(error).__name__+': '+str(error)[:120])
+            return original

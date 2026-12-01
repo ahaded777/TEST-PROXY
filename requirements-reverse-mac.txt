@@ -1,0 +1,2 @@
+# Optional instruction disassembly; install after requirements-mac.txt.
+capstone==5.0.9
