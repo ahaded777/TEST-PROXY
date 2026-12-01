@@ -5,12 +5,17 @@ import struct
 from pathlib import Path
 import numpy as np
 from read_avatar_model import read_model
+from udp_capture import dominant_peer
 from decode_game_instances import candidate, DecoderState
 from decode_game_instances import BuildReader
-from packets.value_decoder import _read_physics_matrix
-from xmodz_paths import diagnostics_root
+from quaternion_wire import read_rotation as _read_physics_matrix
 
 ROOT=Path(__file__).resolve().parent
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 ACCESSORY_TYPES={8:1,41:2,42:3,43:4,44:5,45:6,46:7,47:8,
                  57:1,58:3,64:9,65:10,66:11,67:12,68:13,69:14,70:15,71:16,72:17,76:18,77:19}
 CLASSIC_CLOTHING={2:('ShirtGraphic','Graphic','TextureContent'),
@@ -106,7 +111,7 @@ def cframe(value):
     packed=struct.pack('>HI',first,(largest<<30)|(second<<15)|third)
     decoded=np.array(_read_physics_matrix(BuildReader(packed))).reshape(3,3)
     if np.max(abs(decoded-matrix))>2e-4:
-        raise ValueError('Accessory needs an unsupported signed non-cardinal rotation')
+        raise ValueError('Accessory rotation exceeds quaternion quantization tolerance')
     return struct.pack('<3f',*value['position'])+b'\0'+packed
 
 
@@ -126,6 +131,7 @@ def typed(kind,value):
     if kind in (10,44):return varuint((int(value)<<1)^(int(value)>>63))
     if kind in (7,34,55):return varuint(int(value))
     if kind==11:return struct.pack('<f',float(value))
+    if kind==12:return struct.pack('<d',float(value))
     if kind in (19,22):return struct.pack('<3f',*value)
     if kind==20:return bytes(value)
     if kind==27:return cframe(value)
@@ -206,7 +212,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     all_instances=json.loads((capture/'instances-candidates.json').read_text())
     identifiers={item['instance_id'] for item in all_instances}
     next_id=max(identifiers)+1000000
-    saved=json.loads((diagnostics_root()/'local-inventory.json').read_text())
+    saved=json.loads((_data_root()/'local-inventory.json').read_text())
     if avatar_override is not None:
         avatar=avatar_override;avatar_source='explicit_override'
     else:
@@ -250,7 +256,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
             try:
                 constructor=construct_r6 if body_preview_mode=='r6-character-mesh' else construct
                 body_records,added_body,next_id,body_rollback=constructor(state.schema,own,report['own_character_reference'],
-                    selected,diagnostics_root()/'avatar-models',next_id)
+                    selected,_data_root()/'avatar-models',next_id)
                 supported={a['asset_id'] for a in added_body}
                 unsupported=[a for a in unsupported if a['asset_id'] not in supported]
             except (ValueError,FileNotFoundError,KeyError,StopIteration) as error:
@@ -258,7 +264,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         body_report['prepared_asset_ids']=sorted({a['asset_id'] for a in added_body})
     assets=[item for item in avatar['assets'] if item.get('assetType',{}).get('id') in ACCESSORY_TYPES
             and item['id'] not in present]
-    missing_models=[item['id'] for item in assets if not (diagnostics_root()/f'avatar-models/{item["id"]}.rbxm').exists()]
+    missing_models=[item['id'] for item in assets if not (_data_root()/f'avatar-models/{item["id"]}.rbxm').exists()]
     # Send independent emote updates while models are being acquired. Defer the
     # complete accessory batch to avoid recreating already-injected GUIDs later.
     if missing_models and defer_missing_models:assets=[]
@@ -275,7 +281,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     for asset in avatar['assets']:
         if not clothing_enabled:break
         if asset.get('assetType',{}).get('id') not in CLASSIC_CLOTHING:continue
-        model_path=diagnostics_root()/f'avatar-models/{asset["id"]}.rbxm'
+        model_path=_data_root()/f'avatar-models/{asset["id"]}.rbxm'
         if not model_path.exists():
             if defer_missing_models:missing_models.append(asset['id']);continue
             raise ValueError('Selected clothing model is missing')
@@ -291,7 +297,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         for record in records:payload+=record
         emote_update_count=len(records)
     for asset in assets:
-        models=read_model(diagnostics_root()/f'avatar-models/{asset["id"]}.rbxm')
+        models=read_model(_data_root()/f'avatar-models/{asset["id"]}.rbxm')
         attachment=next(item for item in models if item['class']=='Attachment')
         mesh=next((item for item in models if item['class']=='SpecialMesh'),None)
         handle=next(item for item in models if item['class'] in ('Part','MeshPart') and item['properties'].get('Name')=='Handle')
@@ -376,7 +382,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     crypto_report=json.loads((capture/'quic-report.json').read_text())
     metadata=[json.loads(line) for line in (capture/'metadata.jsonl').read_text().splitlines()]
     from collections import Counter
-    peer=Counter(tuple(item['peer']) for item in metadata if not item.get('synthetic_wrapper',False)).most_common(1)[0][0]
+    peer=dominant_peer(metadata)
     from aioquic.buffer import Buffer
     flows=Counter()
     for line in (capture/'payloads/datagrams.jsonl').read_text().splitlines():
@@ -403,7 +409,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     plan['cipher_suite']=next(iter(crypto_report['authenticated_cipher_suites']))
     plan['datagram_flow_id']=flows.most_common(1)[0][0]
     if write_output:
-        path=diagnostics_root()/'game-skin-plan.json'
+        path=_data_root()/'game-skin-plan.json'
         temporary=path.with_suffix('.prepare.tmp')
         temporary.write_text(json.dumps(plan,indent=2));temporary.replace(path)
         (capture/'skin-injection-candidate.bin').write_bytes(payload)
@@ -419,5 +425,5 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('capture',nargs='?',default=str(diagnostics_root()/'game-udp/20261127-225613'))
+    parser=argparse.ArgumentParser();parser.add_argument('capture',nargs='?',default='diagnostics/game-udp/20261127-225613')
     args=parser.parse_args(); print(json.dumps(build(args.capture),indent=2))

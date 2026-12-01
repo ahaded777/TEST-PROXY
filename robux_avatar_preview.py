@@ -11,7 +11,12 @@ from local_inventory import ASSET_NAMES, LocalInventory
 
 
 ROOT = Path(__file__).resolve().parent
-INVENTORY_PATH = ROOT / "diagnostics" / "local-inventory.json"
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
+INVENTORY_PATH = _data_root() / "local-inventory.json"
 START_SCRIPT = ROOT / "start_currency_edit.ps1"
 STOP_SCRIPT = ROOT / "stop_currency_edit.ps1"
 TYPE_HELP = ", ".join(f"{type_id} {name}" for type_id, name in sorted(ASSET_NAMES.items()))
@@ -221,7 +226,7 @@ class TestMenu(tk.Tk):
             messagebox.showerror("Check the test values", str(error))
             return
 
-        settings_path = ROOT / "diagnostics" / "local-cosmetic-previews.json"
+        settings_path = _data_root() / "local-cosmetic-previews.json"
         try:
             settings = json.loads(settings_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

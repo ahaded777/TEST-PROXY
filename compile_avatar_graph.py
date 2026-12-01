@@ -15,6 +15,11 @@ from local_clothing_preview import asset_id
 from read_avatar_model import read_model
 
 ROOT=Path(__file__).resolve().parent
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 CONTENT_ALIASES={'MeshId':'MeshContent','TextureID':'TextureContent','TextureId':'TextureContent',
     'ShirtTemplate':'ShirtTemplateContent','PantsTemplate':'PantsTemplateContent',
     'CageMeshId':'CageMeshContent','ReferenceMeshId':'ReferenceMeshContent',
@@ -190,15 +195,15 @@ def inspect_graph(graph,schema,model_paths=()):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('graph',type=Path);parser.add_argument('capture',type=Path)
-    parser.add_argument('--model-root',type=Path,default=ROOT/'diagnostics/avatar-models')
+    parser.add_argument('--model-root',type=Path,default=_data_root()/'avatar-models')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--inspect',action='store_true',help='Report unresolved fields without exporting any packet bytes')
     args=parser.parse_args()
-    if args.output.resolve()==(ROOT/'diagnostics/game-skin-plan.json').resolve():parser.error('Offline graph cannot replace the live plan')
+    if args.output.resolve()==(_data_root()/'game-skin-plan.json').resolve():parser.error('Offline graph cannot replace the live plan')
     state=DecoderState();state.load_schema(args.capture/'network-schema.json')
     graph=json.loads(args.graph.read_text())
     # Use only current selected catalog models as metadata references.
-    saved=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
+    saved=json.loads((_data_root()/'local-inventory.json').read_text())
     avatar=saved['localAvatars'][str(saved['activeUserId'])]
     models=[args.model_root/f'{a["id"]}.rbxm' for a in avatar['assets'] if (args.model_root/f'{a["id"]}.rbxm').exists()]
     result=(inspect_graph if args.inspect else compile_graph)(graph,state.schema,model_paths=models)

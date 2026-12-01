@@ -8,8 +8,13 @@ from datetime import datetime,timezone
 
 ROOT=Path(__file__).resolve().parent
 
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 def main():
-    state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
+    state=json.loads((_data_root()/'local-inventory.json').read_text())
     uid=str(state['activeUserId']);assets=state.get('localAvatars',{}).get(uid,{}).get('assets',[])
     def check(asset):
         aid=int(asset['id']);row={'asset_id':aid,'type':asset.get('assetType'),'owned':None}
@@ -28,7 +33,7 @@ def main():
         'unowned_count':sum(r['owned'] is False for r in rows),
         'unknown_count':sum(r['owned'] is None for r in rows),
         'server_state_changed':False}
-    (ROOT/'diagnostics/selected-item-ownership.json').write_text(json.dumps(report,indent=2))
+    (_data_root()/'selected-item-ownership.json').write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k!='assets'},indent=2))
 
 if __name__=='__main__':main()

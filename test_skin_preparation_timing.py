@@ -1,3 +1,4 @@
+import sys
 import json
 import os
 import tempfile
@@ -31,7 +32,6 @@ class PreparationTimingTests(unittest.TestCase):
                 'CLIENT_TRAFFIC_SECRET_0','SERVER_TRAFFIC_SECRET_0'],
                 'authenticated_application_packets':1}
             with patch.object(preparation,'ROOT',root), \
-                 patch.object(preparation,'diagnostics_root',return_value=root/'diagnostics'), \
                  patch.object(preparation.time,'monotonic',side_effect=lambda:clock[0]), \
                  patch.object(preparation.time,'sleep',side_effect=sleep), \
                  patch('atomic_game_plan.os.replace',side_effect=replace), \
@@ -46,7 +46,7 @@ class PreparationTimingTests(unittest.TestCase):
             self.assertTrue(result['armed'])
             self.assertTrue(json.loads((root/'diagnostics/game-skin-plan.json').read_text())['enabled'])
             self.assertEqual(decode.call_count,2)
-            builder.assert_called_once_with(capture,defer_missing_models=True,write_output=False,return_plan=True)
+            builder.assert_called_once_with(capture.resolve(),defer_missing_models=True,write_output=False,return_plan=True)
             self.assertTrue(all(call.kwargs.get('server_only') is True for call in decode.call_args_list))
             timeline=result['readiness_timeline_seconds']
             self.assertLessEqual(timeline['handshake_available'],timeline['own_character_identified'])
@@ -83,7 +83,7 @@ class PreparationTimingTests(unittest.TestCase):
             (capture/'packets.hex').write_text('010000044001\n')
             (capture/'metadata.jsonl').write_text(json.dumps({
                 'peer':['127.0.0.1',1234],'from_client':True})+'\n')
-            with patch('probe_quic_secrets.ctypes.WinDLL') as library:
+            with patch('probe_quic_secrets.ctypes.WinDLL',create=True) as library:
                 with self.assertRaisesRegex(ValueError,'both directions'):
                     probe(123,capture_dir=capture)
                 library.assert_not_called()

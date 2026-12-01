@@ -19,6 +19,33 @@ CAPTURE=ROOT/'diagnostics/game-udp/20261130-134651_b1e34e2d'
 
 
 class BodyAssetTests(unittest.TestCase):
+    def test_standalone_dynamic_head_preserves_wrap_and_face_graph(self):
+        frame={'position':[0,0,0],'rotation':[1,0,0,0,1,0,0,0,1]}
+        rows=[{'id':0,'class':'MeshPart','parent':-1,'properties':{'Name':'Head',
+            'size':[1,1,1],'MeshId':'rbxassetid://123','HasSkinnedMesh':True}},
+            {'id':1,'class':'Attachment','parent':0,'properties':{'Name':'NeckRigAttachment','CFrame':frame}},
+            {'id':2,'class':'WrapTarget','parent':0,'properties':{'Name':'HeadWrapTarget',
+                'CageMeshId':'rbxassetid://456','CageOrigin':frame}},
+            {'id':3,'class':'FaceControls','parent':0,'properties':{'Name':'FaceControls'}},
+            {'id':4,'class':'StringValue','parent':0,'properties':{'Name':'AvatarPartScaleType','Value':'ProportionsNormal'}}]
+        original=copy.deepcopy(rows)
+        with patch.object(body_assets,'read_model',return_value=rows):
+            manifest=body_assets.describe('head.rbxm',79,'R15')
+        self.assertEqual(manifest['variant'],'StandaloneHead');self.assertTrue(manifest['skinned'])
+        head=manifest['parts'][0]
+        self.assertEqual(head['properties']['MeshContent'],'rbxassetid://123')
+        self.assertEqual(head['visual_descendants'],rows[1:]);self.assertEqual(rows,original)
+        head['visual_descendants'][1]['properties']['CageMeshId']='changed'
+        self.assertEqual(rows[2]['properties']['CageMeshId'],'rbxassetid://456')
+
+    def test_standalone_head_cannot_choose_an_ambiguous_or_wrong_variant(self):
+        head={'id':0,'class':'MeshPart','parent':-1,'properties':{'Name':'Head','size':[1,1,1],'MeshId':'rbxassetid://123'}}
+        for rows in ([head,{**head,'id':1}],
+                     [head,{'id':1,'class':'Folder','properties':{'Name':'R15Fixed'}}],
+                     [{**head,'parent':2},{'id':2,'class':'Accessory','parent':-1,'properties':{'Name':'NotABody'}}]):
+            with self.subTest(rows=rows),patch.object(body_assets,'read_model',return_value=rows),self.assertRaises(ValueError):
+                body_assets.describe('head.rbxm',79,'R15')
+
     def test_conflicting_body_update_cannot_partially_rename_a_saved_outfit(self):
         with tempfile.TemporaryDirectory() as directory:
             inv=LocalInventory(Path(directory)/'state.json');inv.data['activeUserId']=42

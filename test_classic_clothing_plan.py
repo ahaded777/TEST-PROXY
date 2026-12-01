@@ -1,3 +1,4 @@
+import sys
 import json
 import tempfile
 import unittest
@@ -19,10 +20,10 @@ class ClassicClothingPlanTests(unittest.TestCase):
     def test_actual_clothing_creates_round_tripped_instances_without_property_updates(self):
         plan=Path('diagnostics/game-skin-plan.json')
         if not plan.exists():self.skipTest('Captured session fixtures required')
-        value=json.loads(plan.read_text())
-        if not value.get('source_capture'):
-            self.skipTest('No matching source capture is recorded in the local plan')
-        capture=Path(value['source_capture'])
+        source=json.loads(plan.read_text()).get('source_capture')
+        if not source:self.skipTest('Current startup plan has no captured session fixture')
+        capture=Path(source)
+        if not (capture/'network-schema.json').exists():self.skipTest('Original captured schema is unavailable on this machine')
         state=DecoderState();state.load_schema(capture/'network-schema.json')
         own=json.loads((capture/'own-character-candidates.json').read_text())
         report=json.loads((capture/'replication-report.json').read_text())

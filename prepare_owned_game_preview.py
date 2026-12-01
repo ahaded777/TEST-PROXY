@@ -12,6 +12,17 @@ import xml.etree.ElementTree as ET
 
 from studio_avatar_fixture import fixture,place,_item,ROOT
 
+REQUIRED_STUDIO_SOURCES = (
+    'LocalAvatarSource.server.luau', 'LocalAvatarPreview.client.luau',
+    'LocalAvatarVisual.luau', 'LocalAvatarSelection.luau', 'LocalAvatarJoin.client.luau',
+    'LocalAvatarVisualTest.server.luau', 'LocalAvatarVisualTest.client.luau', 'CLIReport.luau',
+)
+
+
+def missing_studio_sources(root=None):
+    directory = Path(root or ROOT) / 'studio'
+    return [name for name in REQUIRED_STUDIO_SOURCES if not (directory / name).is_file()]
+
 
 def literal(text):
     equals='='
@@ -41,6 +52,9 @@ def script(parent,cls,name,source,referent):
 
 
 def prepare(output):
+    missing = missing_studio_sources()
+    if missing:
+        raise FileNotFoundError('Optional upstream Studio sources are missing: ' + ', '.join(missing))
     state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
     config,data=config_from_state(state,ROOT/'diagnostics/avatar-models')
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
@@ -50,6 +64,10 @@ def prepare(output):
     alternative_model['assets']=[asset for asset in alternative_model.get('assets',[])
                                 if asset.get('assetType',{}).get('id')!=46]
     alternative_model.setdefault('scales',{})['width']=.85 if float(alternative_model.get('scales',{}).get('width',1))!=.85 else 1
+    for asset in alternative_model.get('assets',[]):
+        if asset.get('assetType',{}).get('id') in (8,41) and not data['accessory_layering'].get(asset['id']):
+            asset.setdefault('meta',{}).update(position=[0,.05,0],rotation=[0,15,0],scale=[1.05,1.05,1.05])
+            break
     alternative,_=config_from_state(alternative_state,ROOT/'diagnostics/avatar-models')
     alternative_source='return game:GetService("HttpService"):JSONDecode('+literal(json.dumps(alternative,separators=(',',':')))+')\n'
     source=(ROOT/'studio/LocalAvatarSource.server.luau').read_text()
@@ -137,6 +155,7 @@ assert(clientParent,"StarterPlayerScripts missing")
 assert(not serverParent:FindFirstChild("LocalAvatarSource"),"An existing LocalAvatarSource must be reviewed before replacement")
 assert(not clientParent:FindFirstChild("LocalAvatarPreview"),"An existing LocalAvatarPreview must be reviewed before replacement")
 assert(not game:GetService("ReplicatedStorage"):FindFirstChild("LocalAvatarPreviewSource"),"An existing prefab must be reviewed before replacement")
+assert(not game:GetService("ReplicatedFirst"):FindFirstChild("LocalAvatarJoin"),"An existing join script must be reviewed before replacement")
 local configSource=__CONFIG__
 local function module(parent,name,source)
  local item=Instance.new("ModuleScript");item.Name=name;item.Source=source;item.Parent=parent;return item
@@ -147,8 +166,11 @@ module(server,"Selection",__SELECTION__)
 local client=Instance.new("LocalScript");client.Name="LocalAvatarPreview";client.Disabled=true;client.Source=__CLIENT__
 module(client,"Config",configSource);module(client,"Visual",__VISUAL__)
 module(client,"Selection",__SELECTION__)
+local join=Instance.new("LocalScript");join.Name="LocalAvatarJoin";join.Disabled=true;join.Source=__JOIN__
+module(join,"Config",configSource)
 server:SetAttribute("LocalAvatarPreviewPackage",1);client:SetAttribute("LocalAvatarPreviewPackage",1)
-server.Parent=serverParent;client.Parent=clientParent;server.Disabled=false;client.Disabled=false
+server.Parent=serverParent;client.Parent=clientParent;join.Parent=game:GetService("ReplicatedFirst")
+server.Disabled=false;client.Disabled=false;join.Disabled=false
 emit({scope="OwnedGamePreviewInstallation",complete=true,results={{case="InstallLocalAppearance",passed=true}},
  published=false,accountWrites=false,selectedOutfitSnapshot=true,automaticallyFollowsProxySelection=false})
 '''
@@ -157,6 +179,7 @@ emit({scope="OwnedGamePreviewInstallation",complete=true,results={{case="Install
         '__CLIENT__':(ROOT/'studio/LocalAvatarPreview.client.luau').read_text(),
         '__VISUAL__':(ROOT/'studio/LocalAvatarVisual.luau').read_text(),
         '__SELECTION__':(ROOT/'studio/LocalAvatarSelection.luau').read_text()}
+    replacements['__JOIN__']=(ROOT/'studio/LocalAvatarJoin.client.luau').read_text()
     for marker,text in replacements.items():install=install.replace(marker,literal(text))
     (output/'InstallLocalAvatarPreviewCLI.luau').write_text(install)
     return {'scope':'owned_game_installer_preparation','files_prepared':2,'game_changed':False,'published':False}

@@ -1,4 +1,5 @@
 import unittest
+import math
 import numpy as np
 from build_game_skin_plan import cframe,BuildReader,_read_physics_matrix
 
@@ -17,6 +18,30 @@ class AccessoryRotationTests(unittest.TestCase):
     def test_invalid_rotation_is_rejected(self):
         with self.assertRaisesRegex(ValueError,'orthonormal'):
             cframe({'position':[0,0,0],'rotation':np.zeros(9)})
+
+    def test_negative_components_decode_as_signed_fifteen_bit_values(self):
+        # A separately packed negative X component with omitted positive W.
+        # The old decoder treated this as a component greater than 1.
+        packed=bytes.fromhex('6893c0000000')
+        actual=np.array(_read_physics_matrix(BuildReader(packed))).reshape(3,3)
+        angle=-math.pi/6
+        expected=np.array([[1,0,0],[0,math.cos(angle),-math.sin(angle)],
+                           [0,math.sin(angle),math.cos(angle)]])
+        self.assertLess(np.max(abs(actual-expected)),2e-4)
+
+    def test_general_rotations_keep_orientation_with_all_omitted_components(self):
+        rng=np.random.default_rng(53);modes=set()
+        for _ in range(120):
+            q=rng.normal(size=4);q/=np.linalg.norm(q)
+            x,y,z,w=q
+            expected=np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],
+                [2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],
+                [2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
+            encoded=cframe({'position':[0,0,0],'rotation':expected.reshape(-1)})
+            actual=np.array(_read_physics_matrix(BuildReader(encoded[13:]))).reshape(3,3)
+            modes.add(int.from_bytes(encoded[15:19],'big')>>30)
+            self.assertLess(np.max(abs(actual-expected)),2e-4)
+        self.assertEqual(modes,{0,1,2,3})
 
 
 if __name__=='__main__':unittest.main()

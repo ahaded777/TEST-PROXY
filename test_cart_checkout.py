@@ -28,6 +28,7 @@ class CartCheckoutTests(unittest.TestCase):
         self.path = Path(self.temp.name)
         self.inv = LocalInventory(self.path / 'inventory.json')
         self.inv.data['activeUserId'] = 42
+        self.inv.data['previewBalance'] = 1000
         self.inv.data['metadata'] = {
             'cid-hat': {'id': 111, 'name': 'Hat', 'assetTypeId': 8, 'itemType': 'Asset',
                         'collectibleItemId': 'cid-hat', 'collectibleProductId': 'pid-hat'},

@@ -62,13 +62,13 @@ class BodyWorkflowTests(unittest.TestCase):
 
     def test_relay_refuses_body_plan_even_if_enabled_is_changed(self):
         for marker in ({'execution_scope':'offline_body_preview'},
+                       {'execution_scope':'offline_full_avatar_graph'},
                        {'added_body_parts':[{'asset_id':139607718}]},
                        {'body_preview':{'mode':'rigid-r15'}}):
             with self.subTest(marker=marker),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);(root/'diagnostics').mkdir()
                 (root/'diagnostics/game-skin-plan.json').write_text(json.dumps({'enabled':True,**marker}))
-                with patch.object(game_skin_relay,'ROOT',root), \
-                     patch.object(game_skin_relay,'diagnostics_root',return_value=root/'diagnostics'):
+                with patch.object(game_skin_relay,'ROOT',root):
                     relay=game_skin_relay.GameSkinRelay()
                     message=SimpleNamespace(content=b'original packet',from_client=False)
                     self.assertEqual(relay.process(SimpleNamespace(),message),b'original packet')

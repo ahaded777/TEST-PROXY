@@ -2,6 +2,8 @@
 
 Updated 30 November 2026. This is the body-support stage of the existing proxy project, not a claim of complete Player compatibility. Account ownership remains independent of local previews. No experimental body plan was transmitted to Roblox Player, and no saved avatar was modified during this stage.
 
+For the newer 1 December native Mac selected-outfit test, modern head/scale/rotation fixes, and unresolved full-game appearance, see [APPEARANCE_INVESTIGATION.md](APPEARANCE_INVESTIGATION.md). The historical results below remain separate from that investigation.
+
 ## Implemented workflow
 
 `body_assets.py` interprets classic head (17), torso (27), right arm (28), left arm (29), left leg (30), right leg (31), and dynamic head (79) as semantic body slots. Types 17 and 79 share the Head slot. Two different selected assets cannot occupy one slot. Editor updates and local outfit create/wear/update paths validate this before replacing the previous selection. A failed outfit update also preserves its previous name.
@@ -110,7 +112,7 @@ Open the generated place in the already installed Roblox Studio. Use **Run** (F8
 
 ```powershell
 python collect_studio_body_results.py '<exact Studio log path>' --output diagnostics\studio-body-tests\results.json
-.\run_tests.ps1
+python -m unittest discover -p 'test_*.py'
 ```
 
 Use the exact log/run rather than an arbitrary newest log: another Studio instance or plugin can keep updating an older file.

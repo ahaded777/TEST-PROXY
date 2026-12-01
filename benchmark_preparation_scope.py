@@ -13,11 +13,16 @@ from decode_game_instances import decode as decode_instances
 
 ROOT=Path(__file__).resolve().parent
 
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 def main(source=None):
-    candidates=sorted((ROOT/'diagnostics/game-udp').glob('*/auto-skin-result.json'))
+    candidates=sorted((_data_root()/'game-udp').glob('*/auto-skin-result.json'))
     source=Path(source) if source else next(p.parent for p in reversed(candidates) if json.loads(p.read_text()).get('armed'))
     source=source.resolve()
-    if not source.is_relative_to((ROOT/'diagnostics/game-udp').resolve()):raise ValueError('Use a local game capture')
+    if not source.is_relative_to((_data_root()/'game-udp').resolve()):raise ValueError('Use a local game capture')
     modes={'original':(False,False),'server_only':(True,False),'server_only_session_keys':(True,True)}
     samples={name:[] for name in modes};digests={name:[] for name in modes}
     fast_loader=transport.keylog_for_session
@@ -27,9 +32,9 @@ def main(source=None):
         order=list(modes) if repeat%2==0 else list(reversed(modes))
         for name in order:
             scoped,session_keys=modes[name]
-            with tempfile.TemporaryDirectory(prefix='scope-bench-',dir=ROOT/'diagnostics') as directory:
+            with tempfile.TemporaryDirectory(prefix='scope-bench-',dir=_data_root()) as directory:
                 root=Path(directory).resolve()
-                if not root.is_relative_to((ROOT/'diagnostics').resolve()):raise ValueError('Invalid benchmark directory')
+                if not root.is_relative_to((_data_root()).resolve()):raise ValueError('Invalid benchmark directory')
                 capture=root/'capture';capture.mkdir();(root/'diagnostics').mkdir()
                 for filename in ('packets.hex','metadata.jsonl','quic-session.keys','network-schema.json'):
                     if (source/filename).exists():shutil.copyfile(source/filename,capture/filename)
@@ -51,8 +56,8 @@ def main(source=None):
         'medians_seconds':medians,'samples':{str(k):v for k,v in samples.items()},
         'scope':'Offline preparation after session keys/schema are available. Not a first-frame or whole-join measurement.',
         'live_packets_modified':False}
-    (ROOT/f'diagnostics/preparation-scope-{source.name}.json').write_text(json.dumps(report,indent=2))
-    (ROOT/'diagnostics/preparation-scope-benchmark.json').write_text(json.dumps(report,indent=2))
+    (_data_root()/f'preparation-scope-{source.name}.json').write_text(json.dumps(report,indent=2))
+    (_data_root()/'preparation-scope-benchmark.json').write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k!='samples'},indent=2))
     if not equivalent:raise ValueError('Preparation output changed')
 

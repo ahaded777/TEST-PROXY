@@ -50,6 +50,7 @@ def select_webviews(entries,roots):
 
 
 def find_webviews():
+    if os.name != "nt":return []
     if PLAYER is None:
         return []
     kernel=ctypes.WinDLL('kernel32',use_last_error=True)

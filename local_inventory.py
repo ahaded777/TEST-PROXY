@@ -763,6 +763,7 @@ class LocalInventory:
         uid=self.data.get('activeUserId')
         if not uid:return False
         candidates=[]
+        agreed_prices={}
         def walk(node):
             if isinstance(node,list):
                 for item in node:walk(item)
@@ -772,11 +773,15 @@ class LocalInventory:
                 kind='Bundle' if node.get('itemType') in ('Bundle',2) or node.get('bundleId') else 'Asset'
                 asset=number(node.get('bundleId')) or asset
                 product=number(node.get('productId'))
-                if cid or asset or product:
+                collectible_product=node.get('collectibleProductId')
+                if cid or asset or product or collectible_product:
                     for key,meta in self.data['metadata'].items():
                         if (cid and key==str(cid) or asset and meta.get('id')==asset and meta.get('itemType','Asset')==kind
-                                or product and meta.get('productId')==product):
+                                or product and meta.get('productId')==product
+                                or collectible_product and meta.get('collectibleProductId')==collectible_product):
                             candidates.append(key)
+                            agreed=number(node.get('agreedPriceRobux'))
+                            if agreed is not None:agreed_prices[key]=agreed
                 for key,item in node.items():
                     if isinstance(item,(dict,list)):walk(item)
         walk(fields)
@@ -788,6 +793,7 @@ class LocalInventory:
         for cid in dict.fromkeys(candidates):
             purchase_fields=dict(fields)
             purchase_fields.setdefault('expectedPurchaserId',uid)
+            if cid in agreed_prices:purchase_fields['expectedPrice']=agreed_prices[cid]
             success=self.record('/marketplace-sales/v1/item/'+cid+'/purchase-item',purchase_fields) and success
         return success
 

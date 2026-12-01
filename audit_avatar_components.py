@@ -8,11 +8,16 @@ from local_inventory import LocalInventory
 from build_game_skin_plan import ACCESSORY_TYPES
 
 ROOT=Path(__file__).resolve().parent
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 ANIMATION_TYPES=set(range(48,57))|{61,78}
 BODY_TYPES={17,27,28,29,30,31,79}
 
 def main():
-    state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text());uid=str(state['activeUserId'])
+    state=json.loads((_data_root()/'local-inventory.json').read_text());uid=str(state['activeUserId'])
     raw=state.get('localAvatars',{}).get(uid,{})
     model=avatar_model.canonical(raw)
     expected={a['id'] for a in model.get('assets',[])}
@@ -21,7 +26,7 @@ def main():
     profile=inv.profile_avatar('avatar.roblox.com',f'/v2/avatar/avatar-fetch/?userId={uid}',{'assetAndAssetTypeIds':[]})
     profile_ids={a['assetId'] for a in profile.get('assetAndAssetTypeIds',[])}|set(profile.get('animationAssetIds',{}).values())
     outfit=local_outfits.details({'id':1,'name':'audit','avatarModel':model},4)
-    captures=sorted((ROOT/'diagnostics/game-udp').glob('*/own-character-candidates.json'))
+    captures=sorted((_data_root()/'game-udp').glob('*/own-character-candidates.json'))
     evidence=set();capture=None
     if captures:
         capture=captures[-1].parent.name
@@ -53,7 +58,7 @@ def main():
             'Server evidence is from original captured replication before the local receive-only transformation.',
             'Mesh geometry, hands/feet, joints, animation playback and first visible frame need engine/visual verification.',
             'Local game body/head/classic-clothing replacement is still unimplemented.']}
-    (ROOT/'diagnostics/avatar-component-coverage.json').write_text(json.dumps(report,indent=2))
+    (_data_root()/'avatar-component-coverage.json').write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k!='components'},indent=2))
 
 if __name__=='__main__':main()

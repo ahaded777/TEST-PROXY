@@ -1,5 +1,7 @@
 # How the project works
 
+The macOS port uses the same HTTP protocol/state code with mitmproxy's Mac local redirector, a portable process watcher, and direct/wrapped QUIC capture. Windows memory inspection is not used on macOS. See [MACOS.md](MACOS.md) for the current platform boundary and verification.
+
 ## Three different kinds of state
 
 1. **Roblox server state:** real ownership, balance, accepted avatar saves, subscriptions, and experience-authoritative character behavior.
@@ -56,7 +58,7 @@ Local mutation handlers preserve the previous model if input is invalid or savin
 
 ## Avatar and inventory state
 
-`LocalInventory` stores state in `diagnostics/local-inventory.json` in a source checkout. A frozen Windows build resolves the shared writable data folder through `xmodz_paths.diagnostics_root()` to `%LOCALAPPDATA%\XMODZ\diagnostics`; `XMODZ_DIAGNOSTICS_DIR` can override it. The first frozen launch copies an allowlist of local settings and avatar caches from a neighboring legacy `diagnostics` folder when corresponding destination files do not exist. It leaves the old files in place and does not migrate TLS keys or game captures. Important fields include:
+`LocalInventory` stores state in `diagnostics/local-inventory.json`. Important fields include:
 
 | Field | Meaning |
 | --- | --- |
@@ -114,7 +116,7 @@ bounded encrypted capture
 
 ## Other cosmetic experiments
 
-The code also has local profile badge/header previews, theme settings, startup notice/dialog responses, and a labeled Plus information-page banner. Their settings live in small `diagnostics/local-*.json` files in source mode; packaged builds resolve this folder through `xmodz_paths`.
+The code also has local profile badge/header previews, theme settings, startup notice/dialog responses, and a labeled Plus information-page banner. Their settings live in small `diagnostics/local-*.json` files.
 
 The Plus HTML preview preserves real subscription/purchase controls. Cosmetic badge state does not grant verified/staff identity, subscription eligibility, discounts, or other privileges. Startup modal rendering uses supported response shapes seen by this client, and external links may still trigger Roblox's own confirmation UI.
 

@@ -3,6 +3,7 @@ import argparse
 import ctypes
 import json
 import time
+import sys
 from collections import Counter
 from ctypes import wintypes
 from pathlib import Path
@@ -42,6 +43,7 @@ def schedule_offsets(blob):
 
 
 def probe(pid, capture, seconds=45, max_mb=1024, start_address=0):
+    if sys.platform!='win32':raise RuntimeError('Windows process-memory probe; use key logs and offline decoding on macOS')
     packets = []
     seen = Counter()
     # Rekeying is frequent: test current memory against the newest captured epochs.
@@ -143,6 +145,7 @@ if __name__ == '__main__':
     parser.add_argument('--max-mb', type=int, default=1024)
     parser.add_argument('--start-address', type=int, default=0)
     args = parser.parse_args()
+    if sys.platform!='win32':parser.error('Windows process-memory probe; use key logs and offline decoding on macOS')
     captures = sorted((ROOT / 'diagnostics/game-udp').glob('*/packets.hex'))
     if not captures:
         parser.error('No game capture exists')

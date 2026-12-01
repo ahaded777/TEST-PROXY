@@ -10,9 +10,13 @@ from pathlib import Path
 import avatar_model
 from body_assets import asset_type,validate_selection,describe,BODY_TYPES,live_rig
 from read_avatar_model import read_model
-from xmodz_paths import diagnostics_root
 
 ROOT=Path(__file__).resolve().parent
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 SCALARS={2:'GraphicTShirt',11:'Shirt',12:'Pants',17:'Head',18:'Face',27:'Torso',
     28:'RightArm',29:'LeftArm',30:'LeftLeg',31:'RightLeg',79:'Head',48:'ClimbAnimation',
     50:'FallAnimation',51:'IdleAnimation',52:'JumpAnimation',53:'RunAnimation',54:'SwimAnimation',55:'WalkAnimation',78:'MoodAnimation'}
@@ -21,6 +25,23 @@ ACCESSORIES={8:'Hat',41:'Hair',42:'Face',43:'Neck',44:'Shoulder',45:'Front',46:'
     72:'DressSkirt',76:'Eyebrow',77:'Eyelash'}
 SCALES={'height':'HeightScale','width':'WidthScale','depth':'DepthScale','head':'HeadScale',
     'bodyType':'BodyTypeScale','proportion':'ProportionScale'}
+
+
+def adjustment_vector(value, field):
+    if isinstance(value, dict):
+        if set(value)=={'x','y','z'}:value=[value[k] for k in ('x','y','z')]
+        elif set(value)=={'X','Y','Z'}:value=[value[k] for k in ('X','Y','Z')]
+        else:raise ValueError('Invalid accessory adjustment vector')
+    if not isinstance(value,(list,tuple)) or len(value)!=3:
+        raise ValueError('Accessory adjustment requires three coordinates')
+    result=[]
+    for number in value:
+        if isinstance(number,bool) or not isinstance(number,(int,float)) or not math.isfinite(number):
+            raise ValueError('Invalid accessory adjustment coordinate')
+        if (field=='scale' and not 0<number<=10) or (field!='scale' and abs(number)>1000):
+            raise ValueError('Accessory adjustment is outside supported bounds')
+        result.append(float(number))
+    return result
 
 
 def description(model,layering=None):
@@ -43,6 +64,10 @@ def description(model,layering=None):
             result['properties'][prop]=identifier
         elif kind in ACCESSORIES:
             item={'AssetId':identifier,'AccessoryType':ACCESSORIES[kind]}
+            for field in ('position','rotation','scale'):
+                if field in meta:
+                    item[field.capitalize()]=adjustment_vector(meta[field],field)
+                    interpreted.add(field)
             has_layer=(layering or {}).get(identifier)
             layered=64<=kind<=72 or has_layer is True
             if has_layer is False and 64<=kind<=72:
@@ -180,6 +205,10 @@ def place(data,output):
     storage,_=_item(root,'ReplicatedStorage','STORAGE','ReplicatedStorage')
     value,props=_item(storage,'StringValue','FIXTURE','AvatarBodyFixture')
     ET.SubElement(props,'string',{'name':'Value'}).text=json.dumps(data,separators=(',',':'))
+    snapshot_source=ROOT/'studio/AvatarGraphSnapshot.luau'
+    if snapshot_source.is_file():
+        module,props=_item(storage,'ModuleScript','SNAPSHOT','AvatarGraphSnapshot')
+        ET.SubElement(props,'ProtectedString',{'name':'Source'}).text=snapshot_source.read_text(encoding='utf8')
     service,_=_item(root,'ServerScriptService','SCRIPTS','ServerScriptService')
     script,props=_item(service,'Script','TESTS','AvatarBodyTests')
     ET.SubElement(props,'ProtectedString',{'name':'Source'}).text=(ROOT/'studio/AvatarBodyTests.server.luau').read_text(encoding='utf8')
@@ -196,14 +225,13 @@ if __name__=='__main__':
     parser.add_argument('--cached-body-cases',action='store_true',help='Add explicitly labeled independent creator-preview cases from known cached body models')
     parser.add_argument('--inspection-only',action='store_true',help='Run the full R15 source avatar and the retained Korblox comparison only')
     args=parser.parse_args()
-    data_root=diagnostics_root()
-    state=json.loads((data_root/'local-inventory.json').read_text());uid=str(state['activeUserId'])
+    state=json.loads((_data_root()/'local-inventory.json').read_text());uid=str(state['activeUserId'])
     if args.source=='observed':model=state.get('avatarBaselines',{}).get(uid,{}).get('avatarModel')
     else:model=state.get('localAvatars',{}).get(uid)
     if not model:raise SystemExit('No selected source for the active account; no other account is substituted')
-    result=fixture(model,'observed_server_avatar' if args.source=='observed' else 'local_preview',data_root/'avatar-models')
+    result=fixture(model,'observed_server_avatar' if args.source=='observed' else 'local_preview',_data_root()/'avatar-models')
     if args.animation_capture:result['recorded_animation_samples']=recorded_animation_samples(args.animation_capture)
-    if args.cached_body_cases:add_cached_body_cases(result,state.get('metadata',{}),data_root/'avatar-models')
+    if args.cached_body_cases:add_cached_body_cases(result,state.get('metadata',{}),_data_root()/'avatar-models')
     if args.inspection_only:
         result['cases']=result['cases'][:1];result['cases'][0]['rigs']=['R15']
     place(result,args.output)

@@ -20,6 +20,7 @@ class OwnedGamePreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'no selected outfit'):preview.config_from_state(state,Path('/missing'))
         self.assertEqual(state,before)
 
+    @unittest.skipIf(bool(preview.missing_studio_sources()), 'Optional upstream Studio source files are absent from the supplied repository')
     def test_package_and_test_share_active_outfit_without_mutating_inventory(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'diagnostics').mkdir()

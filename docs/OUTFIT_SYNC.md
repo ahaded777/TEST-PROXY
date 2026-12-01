@@ -1,45 +1,65 @@
 # Automatic outfit updates in the owned game
 
-This extends the creator-installed local visual in [OWNED_GAME_APPEARANCE.md](OWNED_GAME_APPEARANCE.md). It does not add appearance modification to other creators' games.
+Version **64** is published in Sky Rush Obby. The owner-only appearance source now preserves supported accessory position, rotation, and scale adjustments, and coalesces repeated requests for an outfit that is already being built. The normal launcher uses a persistent authenticated Studio uploader instead of starting Studio separately for every equip.
 
-**Verified in normal Roblox Player on 1 December 2026:** version 40 is published. Three automatic changes—an alternative without wings, the original account look, and restoration of the selected winged outfit—rendered in the same live Stage 17 session through the running simulation proxy's equip endpoint. No game rejoin or further publication was needed.
+Two changes through the real local simulation proxy completed in the same normal Roblox Player session and used the same Studio helper:
 
-The proxy saves the active account's selected avatar to `diagnostics/local-inventory.json`. `owned_outfit_sync.py` watches its canonical outfit fingerprint, waits for changes to settle, and uploads a complete validated description through normal authenticated Roblox Studio APIs. A background Studio process is used for each changed selection. It exits after an uncached read confirms that exact revision. No account avatar is saved and no purchase is submitted.
+| Test look | Equip to confirmed write | Write to renderer ready | Equip to renderer ready |
+| --- | ---: | ---: | ---: |
+| Accessory position/rotation/scale and body-width change | 2.276 s | 0.664 s | 2.940 s |
+| Restore the current selected outfit | 1.497 s | 0.610 s | 2.107 s |
 
-The dedicated Roblox data store is `LocalOutfitSync_v1`, with one owner-specific key. The watcher neither reads nor writes checkpoint, currency, inventory, or other gameplay stores. Existing Studio API access was verified before use; no access settings were changed and no Open Cloud API key or external web server is required. Studio must remain installed and signed in to the configured owning account.
+These are measured examples with loaded assets, not a bound for other outfits or a claim of instant loading. The original selected outfit was restored. An earlier attempt began after Player had already returned to Home; its failed receipt is retained separately and is not counted as an appearance failure or success.
 
-The upgraded server polls the outfit key every five seconds while the owner is present. It builds a new appearance source with Roblox's avatar APIs and publishes the source only after construction. The local renderer reads that source's description and replaces its previous visual after validating the new source. It checks actual accessories and a manifest of render nodes, sizes, meshes, and textures; cached description metadata alone does not prove complete replication. Server-only cache descendants are excluded from the completeness requirement. A changed fingerprint triggers an update without respawning or republishing. The gameplay character remains responsible for movement, collisions, and camera control.
-
-Uploads take time to start Studio, verify ownership, and confirm storage; asset loading adds further delay. An editor selection is not an instantaneous game update. Invalid metadata, a different active account, unavailable assets, a failed upload, or an incompatible rig do not establish a working new outfit. The last working visual remains where validation can preserve it.
-
-## Installation and operation
-
-`prepare_outfit_sync_install.py` prepares a guarded upgrade of the two previously reviewed scripts. It verifies the exact place, universe, creator, signed-in Studio account, and existing script/module sources. Changed or unknown sources are preserved. If the staged replacement fails partway, it restores the previous sources. It never publishes by itself.
-
-The one-time upgrade is installed and published as version 40. Native macOS automation permission is working, and live dynamic updates have passed. Subsequent outfit changes require no manual Studio editing or publishing.
-
-`diagnostics/owned-game-sync/settings.json` enables automatic watcher startup alongside inventory/purchase simulation. Start the normal workflow with:
+## Operation
 
 ```bash
 ./start_currency_edit.sh --simulate-inventory --simulate-purchases
 ```
 
-Equip a supported outfit in the local editor and keep the proxy running while playing the owned experience in Roblox Player. Later selections sync automatically. The watcher can also be started explicitly:
+Equip a supported outfit in the local editor, then play the owned experience in normal Roblox. Keep the proxy and watcher running. No manual Studio editing or publication is needed for later outfit changes. Studio must remain installed and signed in to the configured owning account. The first helper startup still takes time; subsequent changes reuse it.
 
-```bash
-.venv/bin/python -u owned_outfit_sync.py
-```
+`owned_outfit_sync.py` starts the persistent watcher by default. `--once` performs one separately verified upload. `--legacy-worker` retains the earlier process-per-change uploader. The normal stop helper allows the persistent watcher enough time to finish a write, close its child, and restore its temporary Studio setting.
 
-`--once` uploads and confirms the current selection once. The normal stop helper includes the watcher. Its own native upload process is cleaned up if interrupted.
+The helper uses normal localhost HTTP in its unpublished Studio data model; the installed Studio streaming API was unavailable. It restores the previous HTTP setting on orderly shutdown. Stop the watcher before editing or publishing that game in Studio, so this temporary setting is restored first. A native startup/shutdown test confirmed restoration. The worker waits rather than reopening a detected owned editor session repeatedly.
 
-Progress is recorded in `diagnostics/owned-game-sync/status.json`. `stored` means Roblox storage confirmed the exact selected fingerprint and revision; it does not independently prove rendering. Native logs and generated configuration remain private local diagnostics. No credentials are included in the concise status file.
+## Data flow and boundaries
+
+1. The simulation proxy saves the active account's selected model in `diagnostics/local-inventory.json`.
+2. The watcher validates the owning account and the full supported description, and waits 0.25 seconds for changes to settle. Rapid changes coalesce into the latest pending selection.
+3. `owned_outfit_worker.py` serves descriptions only on `127.0.0.1`, behind a disposable token, an exact Host check, bounded receipts, and data-only routes. It neither accepts arbitrary Lua nor exposes a network-wide listener. Tokens and native logs stay in private diagnostics.
+4. One guarded Studio process receives selections, writes only the dedicated `LocalOutfitSync_v1` owner key, and confirms the exact fingerprint and monotonic revision with an uncached read. Its receipt separately records write completion and verification times. A stale in-flight receipt cannot discard a newer pending look.
+5. The published server reads immediately on join and polls once per second while the owner is present and read budget is available. It builds an engine appearance source, strips scripts, and publishes a render-node manifest. Duplicate requests for the same build are coalesced.
+6. The local renderer waits for actual accessories and render nodes, validates supported adjustment metadata, preloads visual assets, and attaches the visual. The original character retains gameplay movement, collisions, and camera control. Other players retain the server appearance.
+
+No account avatar or purchase is saved. No Open Cloud key or public web host is required. Gameplay stores are not read or written. The helper uses the existing authenticated Studio APIs for the configured owned experience.
+
+`diagnostics/owned-game-sync/status.json` has a periodic heartbeat and reports the current worker mode. `stored` proves an exact storage receipt; it does not independently prove rendering. Native client-ready events and screenshots supply separate live evidence.
+
+## Join loading and remaining limits
+
+The owner-only `ReplicatedFirst` cover waits until a complete outfit is attached and its assets are ready. It provides a continue action after eight seconds and a 45-second timeout. See Roblox's [loading-screen documentation](https://create.roblox.com/docs/players/loading-screens). The server polling loop leaves read budget in reserve through the documented [budget API](https://create.roblox.com/docs/reference/engine/classes/DataStoreService).
+
+A selection still uploading is not yet available to the game. The cover cannot predict a future upload. Studio startup, network requests, storage, model construction, replication, and asset loading remain asynchronous. The two live timings above do not establish a first-frame video guarantee.
+
+The verified cases are compatible R15 outfits in the owned game. Every catalog item, unavailable asset, body/rig combination, makeup type, and future Roblox feature is not verified. Incompatible rigs and unsupported metadata remain explicit failures rather than silently claiming a complete outfit. Animation tracks still mirror the gameplay character; arbitrary selected animation packs and emotes are not substituted. Other creators' games remain outside this creator-installed implementation.
 
 ## Validation
 
-The first native upload was confirmed through an uncached read. An isolated native Player test changed the full outfit to a second look, changed it back, and tested two player-character generations. All assertions passed with zero failures, including rejection of a source with an actual accessory removed. The server independently confirmed the local visual did not replicate and original server-side visibility remained unchanged. The separate live published-game test visually verified an 18-item selected look, a 17-item alternative, a 10-item original account look, and restoration of the selected look. All three changes stayed in the same session and caused new renderer-ready events. Live toggle and respawn were not part of this acceptance session; their coverage comes from the isolated fixture.
+The regression suite passes **281 tests, 18 skipped** for unavailable recorded fixtures. Bridge tests cover selection coalescing, return to a previous look, exact dispatched receipts, stale receipts, invalid accounts, malformed acknowledgements, duplicate receipts, and shutdown wakeup. Adjustment tests preserve coordinate axes and reject malformed vectors.
 
-The Python regression suite passes **273 tests, with 18 unavailable-fixture skips**. New tests cover account isolation, incomplete selections, exact upload receipts, guarded dedicated-store writes, failed-upload status, and repeated selection changes including returning to the first outfit.
+An isolated native Player fixture passed two outfit changes and two character generations, checked all three accessory adjustments, rejected incomplete accessory replication, and verified walking, animations, noncollision, visibility restoration, and server isolation. A separate native bridge test rejected unauthenticated and wrong-Host requests, reused one Studio process for two exact writes, and confirmed HTTP-setting restoration. Its second write committed in 0.455 seconds; that storage measurement is separate from the live full-path timings above.
 
-Private receipts are under `diagnostics/owned-game-sync/`, including `live-sync-result.json`, `publication-result.json`, `live-verified-*.png`, `readiness.json`, the per-upload `runs/` directories, and `replication-tests-v2/replication-test-results.json`.
+Private evidence under `diagnostics/owned-game-sync/`:
 
-This verifies compatible R15 looks in the owned experience. Every catalog item and rig combination is not verified. Unavailable assets and incompatible rigs can block a change. Animations mirror the gameplay character; arbitrary selected animation packs and emotes are not automatically substituted.
+| Artifact | Meaning |
+| --- | --- |
+| `coverage/publication-result.json` | Version-64 source publication. |
+| `coverage/player-tests/test-results.json` | Native lifecycle and accessory-adjustment fixture. |
+| `persistent/native-reuse-test.json` | Same-process writes, localhost access checks, and settings restoration. |
+| `persistent/shutdown-test.json` | Normal watcher shutdown and settings restoration. |
+| `persistent/live-result.json` | Two exact live changes and measured write/render times. |
+| `persistent/live-restored-current-outfit.png` | Final restored appearance in normal Player. |
+| `persistent/live-initial-inactive-test.json` | Earlier inactive-session test, retained for diagnosis. |
+
+Historical version-40 automatic-update evidence, version-51 join readiness, and version-56 polling-only checks remain in their existing diagnostic directories.

@@ -4,6 +4,7 @@
 # See docs/SHARING.md before un-ignoring anything.
 /*
 !/.gitignore
+!/.gitattributes
 !/*.py
 !/*.sh
 !/*.ps1

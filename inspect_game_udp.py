@@ -6,7 +6,12 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / 'diagnostics/udp-research/decoder/python'))
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
+sys.path.insert(0, str(_data_root()/'udp-research/decoder/python'))
 from rbxraknet.framing import parse
 
 
@@ -29,7 +34,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', nargs='?', type=Path)
     args = parser.parse_args()
-    captures = sorted((ROOT / 'diagnostics/game-udp').glob('*/packets.hex'))
+    captures = sorted((_data_root()/'game-udp').glob('*/packets.hex'))
     path = args.capture or (captures[-1] if captures else None)
     if path is None:
         print('No matching game datagrams captured yet. Join an experience with the capture relay running.')

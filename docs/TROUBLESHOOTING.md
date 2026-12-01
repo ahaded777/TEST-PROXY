@@ -74,13 +74,11 @@ The current relay does not require the legacy script's CA append behavior. Old C
 
 Disable the experimental in-game path and compare an unedited session. Prior malformed property ordering and classic-clothing updates caused disconnects; the existence of later fixes does not establish all serializers are safe. Keep the session report, exact selected categories, and error time local for investigation. Do not repeatedly enable an unverified body/property mutation just because an accessory worked.
 
-## Marketplace purchase fails or says not charged
-
-The dialog in the supplied screenshot says the account was not charged. Check Roblox purchase history before retrying. If the XMODZ relay is running with `-SimulateInventory` or `-SimulatePurchases`, it deliberately blocks purchase mutations and returns a local simulation result; that mode cannot make a real purchase or grant Roblox ownership. Stop the project mode with `./stop_currency_edit.ps1`, verify the relay is stopped using the checks above, then open Roblox normally to make a genuine purchase. If the same message appears with the project relay stopped, the dialog does not identify the cause; follow its retry-later prompt or Roblox Support.
-
 ## Blank or stale appearance
 
-Avatar edits in the XMODZ desktop app are local preview data. They do not change the Roblox account avatar or its public thumbnail. The optional local headshot renderer can replace thumbnails inside the intercepted client when it is enabled and the required model resources are cached; it does not update Roblox's server-generated profile image.
+Avatar edits in the XMODZ desktop app are local preview data. The optional headshot renderer requires compatible cached model resources and changes the intercepted local image only. See [the desktop guide](USER_GUIDE.md).
+
+For local Marketplace purchases, use the XMODZ item viewer and its local spending wallet. A configured display number does not supply real Robux to the official Roblox Buy button. See [the local purchase workflow](LOCAL_PURCHASE_WORKFLOW.md) for the wallet-link controls and purchase failure checks.
 
 | Symptom | Checks |
 | --- | --- |

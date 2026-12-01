@@ -10,6 +10,11 @@ from read_avatar_model import read_model
 
 ROOT=Path(__file__).resolve().parent
 
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 @lru_cache(maxsize=128)
 def parsed_model(path,mtime,size,inode):return read_model(path)
 
@@ -18,7 +23,7 @@ def cached_model(path):
     return copy.deepcopy(parsed_model(str(path),stat.st_mtime_ns,stat.st_size,stat.st_ino))
 
 def main():
-    captures=sorted((ROOT/'diagnostics/game-udp').glob('*/auto-skin-result.json'))
+    captures=sorted((_data_root()/'game-udp').glob('*/auto-skin-result.json'))
     capture=next(p.parent for p in reversed(captures) if json.loads(p.read_text()).get('armed'))
     original=builder.read_model
     results={}
@@ -37,7 +42,7 @@ def main():
     report={'source_capture':capture.name,'measurements':results,
         'scope':'Offline plan construction only; excludes handshake, character arrival, native asset loading and first visible frame.',
         'live_spawn_delay_measured':False,'live_packets_changed':False}
-    (ROOT/'diagnostics/spawn-preparation-benchmark.json').write_text(json.dumps(report,indent=2))
+    (_data_root()/'spawn-preparation-benchmark.json').write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))
 
 if __name__=='__main__':main()

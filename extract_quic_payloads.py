@@ -4,13 +4,17 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from aioquic.buffer import Buffer
 from aioquic.quic.packet import pull_ack_frame
-from xmodz_paths import diagnostics_root
 
 ROOT=Path(__file__).resolve().parent
 
 
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 def extract(capture_dir=None):
-    source=Path(capture_dir)/'quic-decrypted.jsonl' if capture_dir else sorted((diagnostics_root()/'game-udp').glob('*/quic-decrypted.jsonl'))[-1]
+    source=Path(capture_dir)/'quic-decrypted.jsonl' if capture_dir else sorted((_data_root()/'game-udp').glob('*/quic-decrypted.jsonl'))[-1]
     output_dir=source.parent/'payloads'
     output_dir.mkdir(exist_ok=True)
     streams=defaultdict(list)

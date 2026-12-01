@@ -17,7 +17,7 @@ All settings below are relative to the project root. Create fresh settings for a
 
 The repository also contains older startup-dialog experiments and helper artifacts. Their presence does not mean the current main relay is displaying a separate desktop GUI. Trace the current handler before relying on an old setting file.
 
-The desktop Settings page can enable or disable the local headshot renderer. It requires the relay and cached compatible model resources, and it only substitutes an image inside the intercepted client; it does not update the Roblox account thumbnail.
+The Windows desktop Settings page can enable the cached local headshot renderer. Its custom balance controls and persistent spending wallet are described in [Custom Robux Display](CUSTOM_ROBUX_DISPLAY.md) and [local purchases](LOCAL_PURCHASE_WORKFLOW.md). The desktop starts separately with `start_xmodz.ps1`.
 
 ## Startup dialog
 

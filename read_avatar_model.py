@@ -1,10 +1,104 @@
 """Read geometry-relevant properties of local RBXM models; never execute scripts."""
 import json
+import math
 import struct
 from pathlib import Path
 import numpy as np
 import lz4.block
 import zstandard
+
+VISUAL_PROPERTIES={'Name','AccessoryType','AttachmentPoint','CFrame','Value','MeshId','TextureId','TextureID','MeshContent','TextureContent',
+    'Scale','Offset','VertexColor','size','Color3uint8','Transparency','Reflectance',
+    'MeshType','Material','SourceAssetId','Massless','CanCollide',
+    'HasJointOffset','HasSkinnedMesh','InitialSize','JointOffset','DoubleSided','RenderFidelity',
+    'AutoSkin','BindOffset','CageMeshId','CageOrigin','Enabled','HSRAssetId','ImportOrigin',
+    'Order','Puffiness','ReferenceMeshId','ReferenceOrigin','ShrinkFactor','TargetShaping',
+    'RotateScaleDeformationMap','ScaleOnlyDeformationMap',
+    'ColorMap','NormalMap','MetalnessMap','RoughnessMap','Color','AlphaMode',
+    'ShirtTemplate','PantsTemplate','Graphic','Texture','Face','AnimationId',
+    'BodyPart','BaseTextureId','OverlayTextureId'}
+CONTENT_CLASSES={'MeshPart','SpecialMesh','CharacterMesh','SurfaceAppearance','WrapLayer','WrapTarget'}
+
+
+def visual_property(class_name,name):
+    return name in VISUAL_PROPERTIES or class_name in CONTENT_CLASSES and name.endswith('Content')
+
+
+def read_xml_model(raw):
+    """Read visual RBXMX data using the same representation as binary RBXM."""
+    import xml.etree.ElementTree as ET
+    if len(raw)>32*1024*1024:raise ValueError('XML model too large')
+    text=raw.decode('utf-8-sig')
+    if '\0' in text:raise ValueError('XML models must use UTF-8')
+    if '<!DOCTYPE' in text.upper() or '<!ENTITY' in text.upper():
+        raise ValueError('XML model declarations are unsupported')
+    try:root=ET.fromstring(text)
+    except ET.ParseError as error:raise ValueError('Invalid XML model') from error
+    if root.tag!='roblox':raise ValueError('Expected a roblox XML model')
+    items=list(root.iter('Item'))
+    if len(items)>100000:raise ValueError('Too many XML model instances')
+    ids={item:index for index,item in enumerate(items)}
+    references={}
+    for item in items:
+        referent=item.get('referent')
+        if referent:
+            if referent in references or referent in ('null','nil'):
+                raise ValueError('Invalid or duplicate XML model referent')
+            references[referent]=ids[item]
+
+    def number(value):
+        result=float(value)
+        if not math.isfinite(result):raise ValueError('Non-finite XML model number')
+        return result
+
+    def components(node,names):
+        return [number(node.findtext(name)) for name in names]
+
+    def value(node):
+        kind=node.tag;text=node.text or ''
+        if kind=='string':return text
+        if kind in ('Content','ContentId'):
+            children=list(node)
+            if len(children)!=1:raise ValueError('Invalid XML model content')
+            if children[0].tag=='null':return ''
+            if children[0].tag=='url':return children[0].text or ''
+            raise ValueError('Unsupported XML model content source')
+        if kind=='bool':
+            if text.strip() not in ('true','false'):raise ValueError('Invalid XML model boolean')
+            return text.strip()=='true'
+        if kind in ('int','int64','token'):return int(text)
+        if kind in ('float','double'):return number(text)
+        if kind=='Vector3':return components(node,('X','Y','Z'))
+        if kind=='Color3':return components(node,('R','G','B'))
+        if kind=='Color3uint8':
+            packed=int(text)
+            if not 0<=packed<=0xffffffff:raise ValueError('Invalid XML packed color')
+            return [(packed>>shift)&255 for shift in (16,8,0)]
+        if kind=='CoordinateFrame':
+            return {'position':components(node,('X','Y','Z')),
+                'rotation':components(node,tuple(f'R{r}{c}' for r in range(3) for c in range(3)))}
+        if kind=='Ref':
+            if text.strip() in ('null','nil',''):return -1
+            if text.strip() not in references:raise ValueError('Unknown XML model reference')
+            return references[text.strip()]
+        raise ValueError(f'Unsupported XML visual property type: {kind}')
+
+    parents={child:ids[parent] for parent in items for child in parent.findall('Item')}
+    rows=[]
+    for item in items:
+        class_name=item.get('class')
+        if not class_name:raise ValueError('XML instance class missing')
+        props={}
+        properties=item.find('Properties')
+        for node in properties if properties is not None else ():
+            name=node.get('name')
+            if not isinstance(name,str) or not visual_property(class_name,name):continue
+            if name in props:raise ValueError('Duplicate XML visual property')
+            try:props[name]=value(node)
+            except (TypeError,OverflowError) as error:
+                raise ValueError(f'Invalid XML visual property {class_name}.{name}') from error
+        rows.append({'id':ids[item],'class':class_name,'parent':parents.get(item,-1),'properties':props})
+    return rows
 
 class Reader:
     def __init__(self,data): self.data=data; self.pos=0
@@ -63,7 +157,7 @@ def read_model(path):
 
 
 def read_model_bytes(raw):
-    if raw[:14]!=b'<roblox!\x89\xff\r\n\x1a\n': raise ValueError('not binary RBXM')
+    if raw[:14]!=b'<roblox!\x89\xff\r\n\x1a\n':return read_xml_model(raw)
     reader=Reader(raw); reader.pos=32
     classes={}; instances={}; ignored=set()
     while reader.pos<len(raw):
@@ -84,18 +178,7 @@ def read_model_bytes(raw):
         elif tag==b'PROP':
             identifier,name,kind=chunk.u32(),chunk.string(),chunk.u8()
             class_name,refs=classes[identifier]; count=len(refs)
-            # A strict whitelist of visual/attachment properties is sufficient.
-            wanted={'Name','AccessoryType','AttachmentPoint','CFrame','Value','MeshId','TextureId','TextureID','MeshContent','TextureContent',
-                    'Scale','Offset','VertexColor','size','Color3uint8','Transparency','Reflectance',
-                    'MeshType','Material','SourceAssetId','Massless','CanCollide',
-                    'HasJointOffset','HasSkinnedMesh','InitialSize','JointOffset','DoubleSided','RenderFidelity',
-                    'AutoSkin','BindOffset','CageMeshId','CageOrigin','Enabled','HSRAssetId','ImportOrigin',
-                    'Order','Puffiness','ReferenceMeshId','ReferenceOrigin','ShrinkFactor','TargetShaping',
-                    'RotateScaleDeformationMap','ScaleOnlyDeformationMap',
-                    'ColorMap','NormalMap','MetalnessMap','RoughnessMap','Color','AlphaMode',
-                    'ShirtTemplate','PantsTemplate','Graphic','Texture','Face','AnimationId',
-                    'BodyPart','BaseTextureId','OverlayTextureId'}
-            if name not in wanted and not (class_name in ('MeshPart','SpecialMesh','CharacterMesh','SurfaceAppearance','WrapLayer','WrapTarget') and name.endswith('Content')): continue
+            if not visual_property(class_name,name):continue
             if kind==1: values=[chunk.string() for _ in refs]
             elif kind==2: values=[bool(chunk.u8()) for _ in refs]
             elif kind==3: values=[(x>>1)^-(x&1) for x in chunk.integers(count)]
@@ -103,7 +186,7 @@ def read_model_bytes(raw):
             elif kind==5: values=list(struct.unpack('<'+'d'*count,chunk.read(8*count)))
             elif kind in (12,14): values=chunk.vectors(count)
             elif kind==16: values=chunk.cframes(count)
-            elif kind==18: values=chunk.integers(count)
+            elif kind in (11,18): values=chunk.integers(count)
             elif kind==19: values=chunk.refs(count)
             elif kind==26:
                 colors=[chunk.read(count) for _ in range(3)]
@@ -124,8 +207,7 @@ def read_model_bytes(raw):
 
 
 if __name__=='__main__':
-    from xmodz_paths import diagnostics_root
-    root=diagnostics_root()/'avatar-models'
+    root=Path(__file__).resolve().parent/'diagnostics/avatar-models'
     for asset in (70628516537542,108400620530298):
         result=read_model(root/f'{asset}.rbxm')
         (root/f'{asset}-decoded.json').write_text(json.dumps(result,indent=2))

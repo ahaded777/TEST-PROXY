@@ -84,7 +84,7 @@ class LauncherTests(unittest.TestCase):
     def test_game_mode_expands_required_flags_and_preserves_paths_with_spaces(self):
         with patch.object(launcher, 'ROOT', Path('/tmp/project with spaces')):
             command = launcher.relay_command(arguments(local_game_skins=True))
-        self.assertIn('/tmp/project with spaces/session_currency_proxy.py', command)
+        self.assertIn(str(Path('/tmp/project with spaces')/'session_currency_proxy.py'), command)
         for flag in ('--simulate-inventory', '--capture-game-udp', '--capture-avatar-assets', '--local-game-skins'):
             self.assertIn(flag, command)
         with self.assertRaises(ValueError):
@@ -241,7 +241,10 @@ class GamePortTests(unittest.TestCase):
             root = Path(directory)
             actual = root / 'New folder'
             actual.mkdir()
-            (root / 'diagnostics').symlink_to(actual, target_is_directory=True)
+            try:
+                (root / 'diagnostics').symlink_to(actual, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f'Directory symlinks are unavailable: {error}')
             capture = actual / 'game-udp/session'
             capture.mkdir(parents=True)
             keyfile = capture / 'quic-session.keys'

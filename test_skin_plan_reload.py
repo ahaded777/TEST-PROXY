@@ -1,3 +1,4 @@
+import sys
 import json
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ class PlanReloadTests(unittest.TestCase):
     def test_send_timing_is_distinct_from_visible_frame_measurement(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'diagnostics').mkdir()
-            with patch.object(relay,'ROOT',root),patch.object(relay,'diagnostics_root',return_value=root/'diagnostics'),patch.object(relay.time,'monotonic',return_value=10):
+            with patch.object(relay,'ROOT',root),patch.object(relay.time,'monotonic',return_value=10):
                 instance=relay.GameSkinRelay();instance.plan={'preparation_armed_monotonic':8.5}
                 instance.status('sending',sent_batches=1)
                 result=json.loads((root/'diagnostics/game-skin-status.json').read_text())
@@ -32,7 +33,7 @@ class PlanReloadTests(unittest.TestCase):
                 if path==planpath and not failed[0]:
                     failed[0]=True;raise PermissionError('Synthetic sharing violation')
                 return original(path,*args,**kwargs)
-            with patch.object(relay,'ROOT',root),patch.object(relay,'diagnostics_root',return_value=root/'diagnostics'),patch.object(Path,'read_text',read):
+            with patch.object(relay,'ROOT',root),patch.object(Path,'read_text',read):
                 instance=relay.GameSkinRelay()
                 with self.assertRaises(PermissionError):instance.load()
                 self.assertIsNone(instance.mtime)

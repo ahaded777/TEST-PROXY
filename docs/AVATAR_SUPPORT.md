@@ -2,6 +2,8 @@
 
 This document separates model/API coverage from native rendering coverage. “Included in the selected model” and “structurally round-tripped” are useful checks, but neither means “visibly correct in every game.”
 
+**Owned-game update, 1 December 2026:** version 64 uses Roblox's engine appearance builder for the creator-installed local visual. Compatible R15 looks and validated accessory position, rotation, and scale adjustments passed native and live checks. The persistent uploader reduced startup overhead; two live changes took 2.940 and 2.107 seconds end to end. See [OUTFIT_SYNC.md](OUTFIT_SYNC.md). The experimental arbitrary-game matrix below describes the separate unresolved proxy path, not the creator-installed renderer. Every catalog item/rig and zero-delay loading remain unverified.
+
 ## Compatibility matrix
 
 The [body integration report](BODY_PREVIEW_WORKFLOW.md) adds offline R15 rigid/R6 CharacterMesh planning and verified supported Studio NPC cases. This matrix's experimental in-game column refers to Roblox Player; Studio NPC success does not enable live body replacement.
@@ -51,7 +53,7 @@ Seamless initial spawning, respawning, and switching between arbitrary games rem
 
 ## Profile images and thumbnails
 
-- The headshot renderer supports a limited neutral head/accessory scene and selected captured mesh formats. Neck accessories render only when their attachment matches a captured head anchor. It does not reproduce full official Roblox lighting, expressions, body framing, or every material.
+- The headshot renderer supports a limited neutral head/accessory scene and selected captured mesh formats, not full official Roblox lighting, expressions, body framing, or every material.
 - Saved outfits can reuse a real source outfit thumbnail when an exact supported source mapping exists. Unmapped local outfits can still have blank thumbnails.
 - Generating a new PNG does not guarantee a native widget requests it immediately.
 

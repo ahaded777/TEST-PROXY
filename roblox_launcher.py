@@ -11,6 +11,11 @@ import time
 import psutil
 
 from roblox_runtime import ROOT, find_player, matching_players, project_process, stop_process
+from xmodz_paths import diagnostics_root, project_root
+from prepare_owned_game_preview import missing_studio_sources
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 
 HELPERS = (('game-skins-watcher.pid', 'auto_game_skins.py'),
            ('owned-outfit-sync.pid', 'owned_outfit_sync.py'),
@@ -32,15 +37,16 @@ def check(player=None):
     except (ValueError, OSError) as error:
         executable, player_error = None, str(error)
     decoder_sources = {
-        'modern_decoder': (ROOT / 'diagnostics/udp-research/modern-decoder/src/core/state.py').is_file(),
-        'legacy_decoder': (ROOT / 'diagnostics/udp-research/decoder/python/rbxraknet').is_dir(),
+        'modern_decoder': (_data_root() / 'udp-research/modern-decoder/src/core/state.py').is_file(),
+        'legacy_decoder': (_data_root() / 'udp-research/decoder/python/rbxraknet').is_dir(),
     }
     return {'platform': sys.platform, 'python': sys.version.split()[0],
             'player': executable, 'player_error': player_error,
-            'diagnostics': str((ROOT / 'diagnostics').resolve()),
+            'diagnostics': str((_data_root()).resolve()),
             'missing_dependencies': missing, 'decoder_sources': decoder_sources,
             'http_ready': executable is not None and not missing,
             'game_tools_ready': not missing and all(decoder_sources.values()),
+            'owned_game_missing_sources': missing_studio_sources(ROOT),
             'network_extension_verified': False,
             'game_session_verified': False,
             'live_game_appearance_verified': False,
@@ -55,8 +61,9 @@ def uses_proxy_port(args):
 def owns_sync_enabled(args):
     if sys.platform != 'darwin' or not (args.simulate_inventory or args.simulate_purchases or args.local_game_skins):
         return False
+    if missing_studio_sources(ROOT):return False
     try:
-        settings = json.loads((ROOT/'diagnostics/owned-game-sync/settings.json').read_text())
+        settings = json.loads((_data_root()/'owned-game-sync/settings.json').read_text())
         return settings.get('enabled') is True
     except (OSError, ValueError, AttributeError):
         return False
@@ -70,14 +77,16 @@ def relay_command(args):
     if capture_purchases and (args.simulate_inventory or args.simulate_purchases or args.local_game_skins or clothing_preview):
         raise ValueError('--capture-purchases forwards real purchases and cannot be combined with simulation')
     command = [sys.executable, '-u', str(ROOT / 'session_currency_proxy.py'),
-               '--keys', str(ROOT / 'diagnostics/roblox-tls.keys'),
-               '--output', str(ROOT / 'diagnostics/decrypted-currency')]
+               '--keys', str(_data_root() / 'roblox-tls.keys'),
+               '--output', str(_data_root() / 'decrypted-currency')]
     if uses_proxy_port(args):
         command.extend(['--proxy-port', str(PROXY_PORT)])
     if args.observe_avatar:
         command.append('--observe-avatar')
     elif not capture_purchases:
-        command.extend(['--edit', '--balance', str(args.balance)])
+        command.append('--edit')
+        if args.balance is not None:
+            command.extend(['--balance', str(args.balance)])
     if capture_purchases:
         command.append('--capture-purchases')
     for enabled, flag in (
@@ -102,7 +111,12 @@ def stop_helpers():
             continue
         process = project_process(pid, script, ROOT)
         if process:
-            stop_process(process,interrupt=True)
+            if script=='owned_outfit_sync.py':
+                # Let its current write finish and its Studio child restore the
+                # unpublished HTTP setting before escalating process shutdown.
+                stop_process(process,timeout=30,interrupt=True)
+            else:
+                stop_process(process,interrupt=True)
             print(f'Stopped {script} (PID {pid}).', flush=True)
         pidfile.unlink(missing_ok=True)
 
@@ -142,7 +156,7 @@ def wait_listening(port, timeout):
 
 def launch_player(executable,timeout=12,proxy_port=None,udp_mode=False):
     """Use per-launch LaunchServices environment; return the actual Player PID."""
-    keylog=str(ROOT/'diagnostics/roblox-tls.keys')
+    keylog=str(_data_root()/'roblox-tls.keys')
     extra={'SSLKEYLOGFILE':keylog}
     if proxy_port:
         proxy=f'http://127.0.0.1:{proxy_port}'
@@ -214,19 +228,19 @@ def start(args):
     if args.dry_run:
         print(json.dumps({'preflight': report, 'relay_command': command,
                           'watcher_enabled': args.local_game_skins,
-                          'player_keylog': str(ROOT / 'diagnostics/roblox-tls.keys'),
+                          'player_keylog': str(_data_root() / 'roblox-tls.keys'),
                           'changes_applied': False}, indent=2))
         return 0
     executable = Path(report['player'])
-    (ROOT / 'diagnostics').mkdir(parents=True, exist_ok=True)
+    (_data_root()).mkdir(parents=True, exist_ok=True)
     stop_helpers()
     try:
         if args.local_game_skins:
             # Plans belong to one captured session; never reuse a Windows or
             # previous Player session's armed plan while the watcher starts.
             from atomic_game_plan import publish
-            publish(ROOT/'diagnostics/game-skin-plan.json',{'enabled':False,'reason':'waiting_for_new_player_session'})
-            publish(ROOT/'diagnostics/game-skin-status.json',{
+            publish(_data_root()/'game-skin-plan.json',{'enabled':False,'reason':'waiting_for_new_player_session'})
+            publish(_data_root()/'game-skin-status.json',{
                 'phase':'waiting_for_new_player_session','experimental':True,
                 'sent':False,'appearance_verified':False,'first_visible_frame_measured':False})
         relay = spawn_helper(command, 'session-relay', 'session-relay.pid')
@@ -268,7 +282,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('start', 'stop', 'check'), nargs='?', default='check')
     parser.add_argument('--player', help='Installed Player executable or Roblox.app (also ROBLOX_PLAYER)')
-    parser.add_argument('--balance', type=int, default=67676767)
+    parser.add_argument('--balance', type=int, default=None)
     parser.add_argument('--observe-avatar', action='store_true')
     parser.add_argument('--simulate-inventory', action='store_true')
     parser.add_argument('--simulate-purchases', action='store_true')

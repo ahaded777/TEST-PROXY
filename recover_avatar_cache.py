@@ -10,8 +10,13 @@ from read_avatar_model import read_model_bytes
 ROOT=Path(__file__).resolve().parent
 
 
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 def recover(asset,limit=5000):
-    state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
+    state=json.loads((_data_root()/'local-inventory.json').read_text())
     uid=str(state['activeUserId'])
     selected=next((item for item in state.get('localAvatars',{}).get(uid,{}).get('assets',[])
                    if item['id']==asset),None)
@@ -45,7 +50,7 @@ def recover(asset,limit=5000):
                     near.append({'name':model_name,'source_asset':identity})
                 if identity!=asset and (identity not in (None,0) or not name or model_name.strip().casefold()!=name):continue
                 if not any(x['class']=='Attachment' for x in model):continue
-                output=ROOT/'diagnostics/avatar-models';output.mkdir(exist_ok=True)
+                output=_data_root()/'avatar-models';output.mkdir(exist_ok=True)
                 (output/f'{asset}.rbxm').write_bytes(raw)
                 (output/f'{asset}-info.json').write_text(json.dumps({'asset_id':asset,'bytes':len(raw),
                     'sha256':hashlib.sha256(raw).hexdigest(),'source':'local_cache',

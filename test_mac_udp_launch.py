@@ -10,6 +10,7 @@ from unittest.mock import Mock,patch
 import roblox_launcher as launcher
 
 
+@unittest.skipUnless(hasattr(signal, 'SIGPIPE'), 'POSIX signal inheritance requires SIGPIPE')
 class MacUDPLaunchTests(unittest.TestCase):
     @unittest.skipIf(sys.platform=='win32','POSIX signal inheritance')
     def test_ignored_sigpipe_survives_exec_when_restore_is_disabled(self):

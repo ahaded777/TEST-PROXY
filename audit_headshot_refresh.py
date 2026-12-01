@@ -7,9 +7,15 @@ from pathlib import Path
 import lz4.block
 import zstandard
 from read_avatar_model import Reader
+from roblox_runtime import resource_directory,installed_binaries
 
 ROOT=Path(__file__).resolve().parent
-INSTALL=Path(r'C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa')
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
+INSTALL=resource_directory()
 TERMS=re.compile(r'headshot|thumbnail|avatar.?changed|invalidate|redraw',re.I)
 
 def inspect_model(path):
@@ -79,12 +85,12 @@ def main():
     report={'method':'Static read-only inspection; no binary edits or process injection','models':[], 'binary_literals':[]}
     for relative in ('ExtraContent/models/UniversalApp/UniversalApp.rbxm','ExtraContent/models/InExperience/InExperience.rbxm'):
         try:report['models'].append(inspect_model(INSTALL/relative))
-        except ValueError as error:report['models'].append({'path':relative,'inspection_error':str(error)})
+        except (ValueError,OSError) as error:report['models'].append({'path':relative,'inspection_error':str(error)})
     literals=[b'AvatarHeadShot',b'rbxthumb://',b'redraw-thumbnail',b'InvalidateThumbnail',b'AvatarChanged',b'GetUserThumbnailAsync',b'ThumbnailCache',b'ClearContentCache']
-    for name in ('RobloxPlayerBeta.exe','RobloxPlayerBeta.dll'):
-        raw=(INSTALL/name).read_bytes()
+    for path in installed_binaries():
+        name=path.name;raw=path.read_bytes()
         report['binary_literals'].append({'name':name,'matches':[{'text':t.decode(),'count':raw.count(t),'first_file_offset':hex(raw.find(t))} for t in literals if t in raw]})
-    report['findings']=[
+    report['historical_windows_findings']=[
         {'evidence':'UserLib/Utils/AvatarThumbnailRequests contains HOME_HEADER_USER and HeadShot constants.',
          'scope':'Static script string extraction; calling branch not decompiled.'},
         {'evidence':'UserLib/Utils/getRbxthumbWithTypeSizeAndOptions contains rbxthumb URL formatting and &timestamp=.',
@@ -95,7 +101,7 @@ def main():
         'Opaque script properties have not been decompiled.',
         'No verified proxy-controlled refresh timestamp or client invalidation mechanism was recovered.',
         'No installed application files were changed.']
-    output=ROOT/'diagnostics/reverse-engineering/headshot-refresh-audit.json';output.parent.mkdir(parents=True,exist_ok=True)
+    output=_data_root()/'reverse-engineering/headshot-refresh-audit.json';output.parent.mkdir(parents=True,exist_ok=True)
     output.write_text(json.dumps(report,indent=2),encoding='utf8')
     print(json.dumps(report,indent=2))
 

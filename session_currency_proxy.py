@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import h11
 from pathlib import Path
 from datetime import datetime, timezone
@@ -29,6 +30,10 @@ import capture_avatar_assets as avatar_asset_capture
 import local_cosmetic_preview as cosmetic_preview
 import local_robux_display as robux_display
 from game_skin_relay import GameSkinRelay
+from local_clothing_preview import ClothingPreview
+import game_join_metadata
+
+PLAYER_PROCESS = "RobloxPlayer" if sys.platform == "darwin" else "RobloxPlayerBeta"
 
 
 def local_avatar_result(inventory, target, fields, baseline, expected_user=None):
@@ -244,8 +249,8 @@ def local_purchase_response(session, path, raw):
         fields=json.loads(raw or b'{}')
     except (ValueError,UnicodeError):
         fields={}
-    result=mock_payload(path, fields if isinstance(fields,dict) else {})
     inventory=getattr(session,'inventory',None)
+    result=mock_payload(path, fields if isinstance(fields,dict) else {}, inventory)
     snapshot=None
     if inventory:
         import copy
@@ -291,7 +296,21 @@ def capture_purchase(session, path, status, headers, body):
     print(f'[GENUINE PURCHASE CAPTURED] status={status}; response saved to {filename}', flush=True)
 
 
-def mock_payload(path, fields=None):
+def order_item_metadata(inventory, item):
+    """Find learned catalog metadata for one cart line item."""
+    metadata=getattr(inventory,'data',{}).get('metadata',{}) if inventory else {}
+    cid=item.get('collectibleItemId')
+    if cid and isinstance(metadata.get(str(cid)),dict):return metadata[str(cid)]
+    product=item.get('collectibleProductId')
+    for meta in metadata.values():
+        if not isinstance(meta,dict):continue
+        if cid and meta.get('collectibleItemId')==cid:return meta
+        if product and meta.get('collectibleProductId')==product:return meta
+    return None
+
+
+
+def mock_payload(path, fields=None, inventory=None):
     result = {"purchased": True, "reason": "Success", "purchaseResult": "Success",
               "success": True, "statusCode": 200, "errorMessage": None,
               "shortfallPrice": 0, "retryAfter": 0, "simulation": True}
@@ -303,7 +322,15 @@ def mock_payload(path, fields=None):
                 if not isinstance(group,dict):continue
                 group['status']='SUCCEEDED'
                 for item in group.get('lineItems',[]):
-                    if isinstance(item,dict):item['status']='SUCCEEDED'
+                    if not isinstance(item,dict):continue
+                    item['status']='SUCCEEDED'
+                    # The cart matches results by assetId/bundleId, which the
+                    # request lines (collectible IDs only) do not carry.
+                    if not item.get('assetId') and not item.get('bundleId'):
+                        meta=order_item_metadata(inventory,item)
+                        if meta and meta.get('id'):
+                            key='bundleId' if meta.get('itemType')=='Bundle' else 'assetId'
+                            item[key]=str(meta['id'])
             result.update({'status':'SUCCEEDED','fulfillmentGroups':groups})
     if re.search(r'/marketplace-sales/v\d+/item/[^/]+/purchase-(?:item|resale)/?$', path):
         # Verified against this client's genuine HTTP 200 purchase-item capture.
@@ -353,6 +380,7 @@ def mock_payload(path, fields=None):
             result.update(override)
             result['simulation'] = True
     return result
+
 
 
 class HTTP1:
@@ -417,6 +445,8 @@ class HTTP1:
                 self.page_preview=bool(getattr(self.session,'page_preview',False)
                     and cosmetic_preview.matches(self.session.host,self.target,self.method))
                 self.hold=self.hold or self.page_preview
+                preview=getattr(self.session,'clothing_preview',None)
+                self.hold=self.hold or bool(preview and preview.interested(self.session.host,self.target))
                 self.body.clear()
                 if self.hold:
                     continue
@@ -463,6 +493,8 @@ class HTTP1:
                 if not client and getattr(self,'capture_asset',False):
                     avatar_asset_capture.capture(self.session,self.target,self.response.status_code,
                         [(k.decode(),v.decode()) for k,v in self.response.headers],bytes(self.body),bytes(self.request_body))
+                    game_join_metadata.observe(self.session,self.target,self.response.status_code,
+                        [(k.decode(),v.decode()) for k,v in self.response.headers],bytes(self.body))
                 if not client and self.hold:
                     from mitmproxy.net import encoding
                     headers = dict(self.response.headers)
@@ -506,6 +538,16 @@ class HTTP1:
                             self.response.status_code, [(k.decode(), v.decode()) for k, v in self.response.headers], body)
                         plain=decode_response_body(body,enc) if body else b''
                         status = self.response.status_code
+                        preview=getattr(self.session,'clothing_preview',None)
+                        changed=preview.rewrite(self.session.host,self.target,status,
+                            [(k.decode(),v.decode()) for k,v in self.response.headers],body) if preview else None
+                        if changed is not None:
+                            changed_headers,body=changed
+                            self.response=h11.Response(status_code=status,
+                                headers=[(k.encode(),v.encode()) for k,v in changed_headers])
+                            headers=dict(self.response.headers)
+                            enc=headers.get(b'content-encoding',b'identity').decode()
+                            plain=decode_response_body(body,enc) if body else b''
                         inventory=getattr(self.session,'inventory',None)
                         portrait=local_headshots.image_payload(inventory,self.session.host,self.target) if inventory and self.method=='GET' else None
                         modal=inventory.startup_modal_preview(self.session.host,self.target,self.method,status,
@@ -668,7 +710,9 @@ class HTTP2:
                         inventory = getattr(self.session, 'inventory', None)
                         page_preview=getattr(self.session,'page_preview',False) and cosmetic_preview.matches(
                             self.session.host,target,request.get(':method','GET'))
-                        if robux_display.interested(self.session.host, target, request.get(':method', 'GET')) or stream in self.mock_streams or inventory and inventory.interested(self.session.host, target) or page_preview:
+                        clothing_preview=getattr(self.session,'clothing_preview',None)
+                        if (robux_display.interested(self.session.host, target, request.get(':method', 'GET')) or stream in self.mock_streams or inventory and inventory.interested(self.session.host, target) or page_preview
+                                or clothing_preview and clothing_preview.interested(self.session.host,target)):
                             self.pending[stream] = (headers, entry[1])
                             if entry[1]:
                                 out.extend(self.finish(stream))
@@ -721,6 +765,8 @@ class HTTP2:
             except (ValueError,UnicodeError):pass
         avatar_asset_capture.capture(self.session,request.get(':path',''),headers.get(':status'),
                              self.headers[False].get(stream,[]),body)
+        game_join_metadata.observe(self.session,request.get(':path',''),headers.get(':status'),
+                                   self.headers[False].get(stream,[]),body)
         capture_purchase(self.session, request.get(':path', ''), headers.get(':status'),
                          self.headers[False].get(stream, []), body)
         if robux_display.balance_route(self.session.host, request.get(':path', ''), request.get(':method', 'GET')):
@@ -743,6 +789,11 @@ class HTTP2:
         body = robux_display.process_response(self.session, request.get(':path', ''), request.get(':method', 'GET'),
             h.get(':status'), headers, body)
         enc = h.get("content-encoding", "identity")
+        preview=getattr(self.session,'clothing_preview',None)
+        if preview:
+            changed=preview.rewrite(self.session.host,request.get(':path',''),h.get(':status'),headers,body)
+            if changed is not None:headers,body=changed
+            return self.response_frames(stream,headers,body)
         mock = self.mock_streams.get(stream)
         if mock:
             try:
@@ -822,6 +873,9 @@ class HTTP2:
                     self.session.host,request.get(':path',''),request.get(':method','GET'))):
             headers=[(k,v) for k,v in headers if k not in ('cache-control','expires','last-modified')]
             headers.append(('cache-control','no-store'))
+        return self.response_frames(stream,headers,body)
+
+    def response_frames(self,stream,headers,body):
         result = frame(1, 4 | (1 if not body else 0), stream, self.encoder.encode(headers))
         for pos in range(0, len(body), 16000):
             chunk = body[pos:pos+16000]
@@ -866,6 +920,9 @@ class Relay:
             self.inventory.set_preview_balance(args.balance)
         self.sessions = {}
         self.capture_avatar_assets = getattr(args,'capture_avatar_assets',False)
+        self.clothing_preview=(ClothingPreview(diagnostics_root(),avatar_asset_capture.RESOLVED_LOCATIONS)
+                               if getattr(args,'local_clothing_preview',False) else None)
+        avatar_asset_capture.NEED_RESOURCE_LOCATIONS=self.clothing_preview is not None
         self.game_capture = GameCapture(diagnostics_root() / 'game-udp') if getattr(args, 'capture_game_udp', False) else None
         self.game_skins=GameSkinRelay() if getattr(args,'local_game_skins',False) else None
         self.webview_task=None
@@ -875,6 +932,7 @@ class Relay:
     async def running(self):
         if self.edit and self.inventory:local_headshots.start_worker()
         self.webview_task=asyncio.create_task(self.watch_webviews())
+        print(f"[READY] Session-key relay; edit={self.edit}; mock_purchases={self.simulate_purchases}; capture_purchases={self.capture_purchases}",flush=True)
 
     def done(self):
         if self.webview_task:self.webview_task.cancel()
@@ -887,7 +945,7 @@ class Relay:
             try:
                 pids=find_webviews() if cosmetic_preview.enabled() else []
                 self.webview_pids=set(pids)
-                spec=','.join(['RobloxPlayerBeta']+[str(pid) for pid in pids]+['!'+str(os.getpid())])
+                spec=','.join([PLAYER_PROCESS]+[str(pid) for pid in pids]+['!'+str(os.getpid())])
                 server=LocalRedirectorInstance._server
                 if server is not None and spec!=previous:
                     server.set_intercept(spec);previous=spec
@@ -902,6 +960,8 @@ class Relay:
         webview_client=str(process.get('name','')).replace('\\','/').rsplit('/',1)[-1].casefold()=='msedgewebview2.exe'
         if webview_client and data.context.client.transport_protocol=='udp':return
         if (self.game_capture or self.game_skins) and data.context.client.transport_protocol == 'udp':
+            address=data.context.server.address
+            if address and address[1] in (53,5353):return
             data.layer = UDPLayer(data.context)
             return
         raw = data.data_client()
@@ -926,13 +986,14 @@ class Relay:
             hosts.add(hello.sni)
         if hello and hello.sni in hosts:
             data.context.server.address = (hello.sni, 443)
-            session=Session(hello, self.keys, self.output, self.balance, False if asset_host else self.edit,
+            session=Session(hello, self.keys, self.output, self.balance, bool(getattr(self,'clothing_preview',None)) if asset_host else self.edit,
                             False if asset_host or page_host else self.simulate_purchases,
                             False if page_host else self.capture_purchases,
                             None if asset_host or page_host else self.inventory)
             session.page_preview=page_host
             session.balance_display = getattr(self, 'balance_display', None)
             session.capture_avatar_assets=asset_host
+            session.clothing_preview=getattr(self,'clothing_preview',None) if asset_host else None
             self.sessions[data.context.client.id]=session
             data.layer = TCPLayer(data.context)
             print(f"[RELAY] {hello.sni}; original server certificate retained", flush=True)
@@ -977,9 +1038,21 @@ class Relay:
         print(f"[CONNECT ERROR] {data.server.address}: {data.server.error}", flush=True)
 
 
+def proxy_mode(args):
+    """local: per-process redirector (captures TCP and UDP). regular: an explicit
+    HTTPS proxy the Player is pointed at with https_proxy, so only its CONNECT
+    tunnels pass through and UDP (STUN probes, game traffic) stays direct."""
+    port=getattr(args,'proxy_port',None)
+    if port:return f"regular@127.0.0.1:{port}"
+    return f"local:{PLAYER_PROCESS}"
+
+
+
 async def main(args):
-    opts = Options(mode=["local:RobloxPlayerBeta"], ignore_hosts=[".*"], show_ignored_hosts=True)
+    opts = Options(mode=[proxy_mode(args)], ignore_hosts=[".*"], show_ignored_hosts=True)
     master = DumpMaster(opts, with_termlog=True, with_dumper=False)
+    startup_errors=master.addons.get('errorcheck')
+    if startup_errors:startup_errors.repeat_errors_on_stderr=True
     master.options.update(connection_strategy="lazy", termlog_verbosity="warn")
     relay=Relay(args)
     from mitmproxy.proxy.mode_servers import LocalRedirectorInstance
@@ -992,8 +1065,10 @@ async def main(args):
         finally:relay.connection_processes.pop(key,None)
     LocalRedirectorInstance.redirector_handle_stream=classmethod(scoped_stream_handler)
     master.addons.add(relay)
-    print(f"[READY] Session-key relay; edit={args.edit}; mock_purchases={args.simulate_purchases}; capture_purchases={args.capture_purchases}", flush=True)
-    await master.run()
+    try:
+        await master.run()
+    finally:
+        LocalRedirectorInstance.redirector_handle_stream=original_handler
 
 
 if __name__ == "__main__":
@@ -1003,6 +1078,8 @@ if __name__ == "__main__":
     parser.add_argument("--balance", type=robux_display.validate_amount, default=None,
                         help='enable and persist Custom Robux Display; omitted uses saved display settings')
     parser.add_argument("--edit", action="store_true")
+    parser.add_argument("--proxy-port", type=int, help="optional loopback HTTPS proxy port")
+    parser.add_argument("--local-clothing-preview", action="store_true", help="experimental classic-clothing image preview")
     parser.add_argument("--simulate-purchases", action="store_true", help="block purchase mutations and return local mock success")
     parser.add_argument("--capture-purchases", action="store_true", help="pass traffic unchanged and save genuine purchase responses")
     parser.add_argument('--simulate-inventory', action='store_true', help='display account-scoped mock purchases in local inventory responses')
@@ -1011,9 +1088,17 @@ if __name__ == "__main__":
     parser.add_argument('--capture-avatar-assets', action='store_true', help='passively save models for the two selected local accessories')
     parser.add_argument('--local-game-skins', action='store_true', help='enable an explicitly armed receive-only diagnostic accessory plan')
     args = parser.parse_args()
-    if args.capture_purchases and (args.edit or args.simulate_purchases or args.simulate_inventory):
+    if args.capture_purchases and (args.edit or args.simulate_purchases or args.simulate_inventory or args.local_game_skins or args.local_clothing_preview):
         parser.error('--capture-purchases cannot be combined with response editing or mock purchases')
+    if args.observe_avatar and (args.edit or args.simulate_purchases or args.simulate_inventory or args.local_game_skins or args.local_clothing_preview):
+        parser.error('--observe-avatar cannot be combined with response editing or simulation')
+    if args.local_game_skins:
+        args.simulate_inventory=True
+        args.capture_game_udp=True
+        args.capture_avatar_assets=True
+    if args.local_clothing_preview:args.simulate_inventory=True
     if args.simulate_inventory:
+        args.capture_avatar_assets=True
         args.simulate_purchases = True
     if args.simulate_purchases:
         args.edit = True

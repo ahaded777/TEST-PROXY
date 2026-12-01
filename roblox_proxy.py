@@ -511,7 +511,7 @@ def main() -> None:
     ap.add_argument("--mode", choices=["player", "system"], default="player",
                     help="player: capture only the Roblox player process (needs admin, default); "
                          "system: classic system-wide HTTP proxy (browsers etc.)")
-    ap.add_argument("--process", default="RobloxPlayerBeta",
+    ap.add_argument("--process", default="RobloxPlayer" if sys.platform=="darwin" else "RobloxPlayerBeta",
                     help="process name(s) for player mode, comma-separated "
                          "(e.g. RobloxPlayerBeta,Windows10Universal)")
     ap.add_argument("--decrypt", action="store_true",
@@ -536,7 +536,7 @@ def main() -> None:
         os.system("")  # enable ANSI colors in Windows console
 
     if args.mode == "player":
-        if os.name != "nt" or not ctypes.windll.shell32.IsUserAnAdmin():
+        if os.name == "nt" and not ctypes.windll.shell32.IsUserAnAdmin():
             sys.exit("[!] Player mode needs an elevated (Administrator) terminal on Windows.")
         sysproxy = None
     else:

@@ -7,10 +7,15 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
 
+
+from xmodz_paths import diagnostics_root, project_root
+
+def _data_root():
+    return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('capture',type=Path)
     args=parser.parse_args();capture=args.capture.resolve()
-    allowed=(ROOT/'diagnostics/game-udp').resolve()
+    allowed=(_data_root()/'game-udp').resolve()
     if not capture.is_relative_to(allowed):parser.error('Use a local game capture directory')
     replication=json.loads((capture/'replication-report.json').read_text())
     own=json.loads((capture/'own-character-candidates.json').read_text())
@@ -43,7 +48,7 @@ def main():
             'Stream offsets do not measure GPU initialization or the first visible frame.',
             'No packet rewriting, character hiding, ownership changes or memory writes were performed by this audit.'
         ],'first_visible_frame_measured':False,'seamless_spawn_verified':False}
-    output=ROOT/'diagnostics/initial-spawn-lifecycle-audit.json'
+    output=_data_root()/'initial-spawn-lifecycle-audit.json'
     output.write_text(json.dumps(report,indent=2))
     print(json.dumps(report,indent=2))
 

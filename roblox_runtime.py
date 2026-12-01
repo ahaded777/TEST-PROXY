@@ -15,9 +15,11 @@ def player_name(platform=None):
 
 def find_player(explicit=None, platform=None):
     platform = platform or sys.platform
-    configured = explicit or os.environ.get('ROBLOX_PLAYER')
+    configured = explicit or os.environ.get('XMODZ_ROBLOX_PLAYER') or os.environ.get('ROBLOX_PLAYER')
     if configured:
         candidates = [Path(configured).expanduser()]
+        if platform == 'win32' and candidates[0].is_dir():
+            candidates = [candidates[0] / 'RobloxPlayerBeta.exe']
         if candidates[0].suffix == '.app':
             candidates = [candidates[0] / 'Contents/MacOS/RobloxPlayer']
     elif platform == 'darwin':
@@ -73,7 +75,7 @@ def project_process(pid, script, root=ROOT):
                 path = Path(process.cwd()) / path
             if path.resolve() == expected:
                 return process
-    except (ValueError, psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+    except (ValueError, TypeError, psutil.NoSuchProcess, psutil.AccessDenied, OSError):
         pass
     return None
 
