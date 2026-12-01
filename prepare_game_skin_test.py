@@ -1,37 +1,20 @@
 """Prepare a receive-only appearance candidate for the current captured game session."""
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 from decode_game_quic import decode as decode_transport
 from extract_quic_payloads import extract
 from decode_game_instances import decode as decode_instances
+from probe_quic_secrets import probe
 from build_game_skin_plan import build
 from atomic_game_plan import publish
+from xmodz_paths import diagnostics_root
 
 ROOT=Path(__file__).resolve().parent
 
 
-def probe(*args,**kwargs):
-    """Windows fallback; macOS uses normally emitted session logs only."""
-    if sys.platform!='win32':
-        raise ValueError('Waiting for same-session QUIC keys in the local key log; Windows memory inspection is unavailable on this platform')
-    from probe_quic_secrets import probe as windows_probe
-    return windows_probe(*args,**kwargs)
-
-
 class SupersededSession(RuntimeError):pass
-
-
-class UnsupportedSession(RuntimeError):pass
-
-
-class IncompleteAppearance(RuntimeError):
-    def __init__(self,unsupported=(),deferred=()):
-        self.unsupported=list(unsupported);self.deferred=list(deferred)
-        super().__init__(f'Selected outfit is incomplete: {len(self.unsupported)} unsupported assets, '
-            f'{len(self.deferred)} models waiting; no partial outfit armed')
 
 
 def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=None):
@@ -52,12 +35,12 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
         finally:timings[name]=round(timings.get(name,0)+time.monotonic()-begin,4)
     while time.monotonic()-started<timeout:
         try:
-            capture=Path(expected_capture).resolve() if expected_capture else sorted((ROOT/'diagnostics/game-udp').glob('*/packets.hex'))[-1].parent
+            capture=Path(expected_capture).resolve() if expected_capture else sorted((diagnostics_root()/'game-udp').glob('*/packets.hex'))[-1].parent
             if expected_capture:
-                markers=sorted((ROOT/'diagnostics/game-udp').glob('*/game-session-marker.json'))
-                if markers and markers[-1].parent.resolve()!=capture:
-                    newer=markers[-1].parent/'replication-report.json'
-                    if newer.exists() and json.loads(newer.read_text()).get('own_character_reference'):
+                markers=sorted((diagnostics_root()/'game-udp').glob('*/game-session-marker.json'))
+                if markers and markers[-1].parent!=capture:
+                    newer=markers[-1].parent/'packets.hex'
+                    if newer.exists() and newer.stat().st_size>32768:
                         raise SupersededSession('A newer game session has started')
             # Retry promptly when new packets arrive, without repeatedly
             # decoding an unchanged capture while waiting for replication.
@@ -71,14 +54,12 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             # bidirectional raw capture and handshake verification, but keep
             # outgoing application decoding off this preparation path.
             transport=timed('transport_seconds',lambda:decode_transport(capture,server_only=True))
-            if transport.get('application_protocol_kind')=='http3':
-                raise UnsupportedSession('Captured HTTP/3 traffic is not supported Roblox character replication; waiting for a game-session capture')
             if not transport['client_hello_reassembled']:raise ValueError('Waiting for complete game ClientHello')
             mark('handshake_available')
-            if 'SERVER_TRAFFIC_SECRET_0' not in transport['matching_keylog_labels']:
+            if not {'CLIENT_TRAFFIC_SECRET_0','SERVER_TRAFFIC_SECRET_0'}<=set(transport['matching_keylog_labels']):
                 timed('key_verification_seconds',lambda:probe(pid,seconds=12,capture_dir=capture))
                 transport=timed('transport_seconds',lambda:decode_transport(capture,server_only=True))
-            if 'SERVER_TRAFFIC_SECRET_0' in transport['matching_keylog_labels']:
+            if {'CLIENT_TRAFFIC_SECRET_0','SERVER_TRAFFIC_SECRET_0'}<=set(transport['matching_keylog_labels']):
                 mark('session_keys_available')
             if not transport['authenticated_application_packets']:raise ValueError('Waiting for authenticated application traffic')
             mark('authenticated_application_available')
@@ -91,17 +72,12 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             result=timed('outfit_build_seconds',lambda:build(capture,**build_options))
             plan=result.pop('prepared_plan')
             mark('appearance_plan_built')
-            unsupported=result.get('unsupported_selected_assets',[])
-            deferred=result.get('deferred_model_assets',[])
-            coverage_complete=not unsupported and not deferred
-            if arm and not coverage_complete:
-                raise IncompleteAppearance(unsupported,deferred)
             # The plan generator is disabled by default; arming is explicit.
             has_changes=bool(result['added_accessories'] or result.get('added_clothing') or result.get('emote_update_count'))
             applied=bool(arm and has_changes)
             publication=None
             if applied:
-                path=ROOT/'diagnostics/game-skin-plan.json'
+                path=diagnostics_root()/'game-skin-plan.json'
                 plan['enabled']=True
                 plan['preparation_started_monotonic']=started
                 plan['preparation_armed_monotonic']=time.monotonic()
@@ -113,9 +89,8 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
                     'preparation_seconds':elapsed,'preparation_attempts':attempts,'stage_timings':timings,
                     'readiness_timeline_seconds':timeline,'wait_history':waits,
                     'plan_publication':publication,
-                    'selected_asset_coverage_complete':coverage_complete,'appearance_verified':False,
                     'first_visible_frame_measured':False,
-                    'reason':'incomplete_selected_appearance' if not coverage_complete else 'candidate_armed' if applied else 'no_local_appearance_changes' if not has_changes else 'prepared_without_arming'}
+                    'reason':'candidate_armed' if applied else 'no_local_appearance_changes' if not has_changes else 'prepared_without_arming'}
         except (ValueError,KeyError,IndexError,FileNotFoundError,PermissionError,StopIteration) as error:
             last_error=type(error).__name__+': '+str(error)
             if len(waits)<64 and (not waits or waits[-1]['reason']!=last_error):

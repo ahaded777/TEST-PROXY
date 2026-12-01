@@ -4,9 +4,10 @@ import hashlib
 import json
 import re
 import struct
-import sys
 from pathlib import Path
 
+import capstone
+import pefile
 
 
 TERMS = {
@@ -46,13 +47,6 @@ def string_at(data, pos):
 
 
 def inspect(path):
-    path=Path(path)
-    with path.open('rb') as source:magic=source.read(4)
-    if magic in (b'\xcf\xfa\xed\xfe',b'\xfe\xed\xfa\xcf',b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca'):
-        from macho_static import inspect as inspect_macho
-        return inspect_macho(path,TERMS)
-    import capstone
-    import pefile
     data = path.read_bytes()
     pe = pefile.PE(data=data, fast_load=False)
     base = pe.OPTIONAL_HEADER.ImageBase
@@ -112,19 +106,12 @@ def inspect(path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--version-dir',type=Path,help='Windows Player install directory')
-    parser.add_argument('--binary',type=Path,help='Explicit Mach-O or Windows PE binary')
+    parser.add_argument('--version-dir', default=r'C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa')
     parser.add_argument('--output', default='diagnostics/reverse-engineering/avatar-static-report.json')
     args = parser.parse_args()
-    from roblox_runtime import find_player
-    if args.binary:paths=[args.binary]
-    elif sys.platform=='darwin':paths=[find_player()]
-    else:
-        install=args.version_dir or find_player().parent
-        paths=[install/name for name in ('RobloxPlayerBeta.exe','RobloxPlayerBeta.dll') if (install/name).exists()]
-    results = [inspect(path) for path in paths]
+    results = [inspect(Path(args.version_dir) / name) for name in ('RobloxPlayerBeta.exe', 'RobloxPlayerBeta.dll')]
     output = Path(args.output); output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps({'method': 'static binary metadata and literals; limited x64 references for PE only',
+    output.write_text(json.dumps({'method': 'static PE metadata, printable literals, limited x64 RIP-relative reference scan',
                                   'limitations': ['Embedded strings establish presence, not execution or reachability.',
                                                   'The direct-reference scan is not a complete disassembly or call graph.',
                                                   'No executable files or running process memory were modified.'],
@@ -133,7 +120,7 @@ if __name__ == '__main__':
         print(Path(result['file']).name, 'SHA256', result['sha256'])
         print('Matched literals:', sum(len(v) for v in result['evidence'].values()),
               'direct references:', len(result['direct_rip_references']),
-              'linked libraries:', len(result['imports']), 'exports recovered:', len(result['exports']))
+              'imported DLLs:', len(result['imports']), 'exports:', len(result['exports']))
         for item in result['evidence']['runtime_checks']:
-            print('Runtime check', item['file_offset'], item.get('literal',item['term']))
+            print('Runtime check', item['file_offset'], item['literal'])
     print('Report:', str(output))

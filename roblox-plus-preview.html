@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Roblox Plus · Local visual preview</title>
+<style>
+  :root { color-scheme:dark; font-family:Segoe UI,Arial,sans-serif; background:#101114; color:#f6f7f9 }
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:28px }
+  main { width:min(100%,510px) }
+  .label { color:#a8c5ff; font-size:12px; font-weight:700; letter-spacing:.14em; margin:0 0 18px }
+  .card { border:1px solid #3b3e47; border-radius:24px; overflow:hidden; background:#1b1d23; box-shadow:0 24px 90px #0005 }
+  header { padding:26px 28px; display:flex; align-items:center; gap:14px; border-bottom:1px solid #333640 }
+  .avatar { width:48px; height:48px; background:#30343e; border-radius:50%; display:grid; place-items:center }
+  .avatar svg { width:28px; height:28px; fill:#c7ccd6 }
+  .name { margin:0; font-size:18px; font-weight:650 }
+  .sub { margin:5px 0 0; color:#b0b5c0; font-size:13px }
+  section { padding:32px 28px }
+  .membership { display:flex; gap:16px; align-items:center }
+  .plus { width:62px; height:62px; display:grid; place-items:center; background:#f3f5fa; color:#17191e; border-radius:18px; font-size:46px; font-weight:650; line-height:1 }
+  h1 { margin:0 0 7px; font-size:27px; letter-spacing:-.6px }
+  .badge { display:inline-block; background:#303947; color:#c8dcff; border:1px solid #4b5f7e; border-radius:7px; padding:4px 8px; font-size:11px; font-weight:700; letter-spacing:.08em }
+  .note { font-size:14px; line-height:1.65; margin:27px 0 0; color:#b8bdc9 }
+  footer { padding:18px 28px; border-top:1px solid #333640; color:#9098a8; font-size:12px; line-height:1.65 }
+</style>
+<main>
+  <p class="label">LOCAL VISUAL PREVIEW</p>
+  <div class="card">
+    <header>
+      <div class="avatar" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="10" r="6"/><path d="M5 29v-4a11 11 0 0 1 22 0v4z"/></svg></div>
+      <div><p class="name">Your account</p><p class="sub">Membership badge preview</p></div>
+    </header>
+    <section>
+      <div class="membership">
+        <div class="plus" aria-hidden="true">+</div>
+        <div><h1>Roblox Plus</h1><span class="badge">SIMULATED BADGE</span></div>
+      </div>
+      <p class="note">This is how a local Plus membership label could look on your account card.</p>
+    </section>
+    <footer>Standalone preview. No subscription was activated, no payment was made, and no paid benefits are enabled.</footer>
+  </div>
+</main>
+</html>

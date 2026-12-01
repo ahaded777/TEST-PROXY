@@ -114,6 +114,30 @@ class LocalHeadshotTests(unittest.TestCase):
         self.assertTrue(np.array_equal(np.array([1,0,0])@orientation.T+position,[1,3,3]))
         self.assertTrue(np.array_equal(anchors['FaceFrontAttachment'][0],[0,0,-1]))
 
+    def test_neck_accessory_is_included_when_head_has_matching_anchor(self):
+        texture_path=self.root/'headshot-render/resources/901.bin'
+        texture_path.parent.mkdir(parents=True,exist_ok=True)
+        Image.new('RGBA',(2,2),'white').save(texture_path,format='PNG')
+        rotation=[1,0,0,0,1,0,0,0,1]
+        head=[{'class':'Attachment','properties':{'Name':'NeckAttachment','CFrame':{
+            'position':[0,-0.5,0],'rotation':rotation}}},
+            {'class':'SpecialMesh','properties':{'MeshId':'rbxassetid://801',
+            'TextureId':'rbxassetid://901'}}]
+        collar=[{'class':'Attachment','properties':{'Name':'NeckAttachment','CFrame':{
+            'position':[0,0,0],'rotation':rotation}}},
+            {'class':'SpecialMesh','properties':{'MeshId':'rbxassetid://802',
+            'TextureId':'rbxassetid://901'}}]
+        model={'assets':[{'id':123,'assetType':{'id':17}},
+                         {'id':456,'assetType':{'id':43}}]}
+        vertices=np.array([[0,0,0],[1,0,0],[0,1,0]],dtype=float)
+        faces=np.array([[0,1,2]],dtype=np.uint32)
+        uv=np.array([[0,0],[1,0],[0,1]],dtype=float)
+        with patch.object(portraits,'read_model',side_effect=lambda path: head if '123.rbxm' in str(path) else collar), \
+             patch.object(portraits,'mesh',return_value=(vertices,faces,uv)):
+            pieces=portraits.scene(model)
+        self.assertEqual(len(pieces),2)
+        self.assertTrue(np.array_equal(pieces[1][0],vertices+np.array([0,-0.5,0])))
+
     def test_http2_png_has_correct_headers_length_and_scope(self):
         http=HTTP2(self.session)
         http.feed(HTTP2.PREFACE+frame(1,5,1,Encoder().encode([

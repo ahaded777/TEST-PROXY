@@ -7,6 +7,7 @@ from aioquic.buffer import Buffer
 from aioquic.quic.crypto import CryptoPair
 from aioquic.quic.packet import pull_ack_frame
 from aioquic.tls import CipherSuite
+from xmodz_paths import diagnostics_root
 
 ROOT=Path(__file__).resolve().parent
 
@@ -74,16 +75,15 @@ def append_accessories(plaintext,accessories,flow_id=5,max_growth=1400):
 
 class GameSkinRelay:
     def __init__(self):
-        self.path=ROOT/'diagnostics/game-skin-plan.json'
+        self.path=diagnostics_root()/'game-skin-plan.json'
         self.mtime=None;self.plan=None;self.contexts={};self.expected={};self.sent=False;self.identity=None
         self.payloads=[];self.batch_index=0
 
     def status(self,phase,**extra):
         now=time.monotonic()
         armed=(self.plan or {}).get('preparation_armed_monotonic')
-        (ROOT/'diagnostics/game-skin-status.json').write_text(json.dumps({
+        (diagnostics_root()/'game-skin-status.json').write_text(json.dumps({
             'phase':phase,'experimental':True,'receive_only':True,'sent':self.sent,
-            'appearance_verified':False,
             'observed_monotonic':now,
             'seconds_since_plan_armed':round(max(0,now-armed),6) if isinstance(armed,(int,float)) else None,
             'first_visible_frame_measured':False,**extra},indent=2))
@@ -93,30 +93,19 @@ class GameSkinRelay:
         except FileNotFoundError:return False
         if mtime==self.mtime:return bool(self.plan and self.plan.get('enabled'))
         plan=json.loads(self.path.read_text())
-        if plan.get('execution_scope') in ('offline_body_preview','offline_full_avatar_graph') or plan.get('added_body_parts') or plan.get('body_preview'):
-            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.sent=False;self.identity=None
+        if plan.get('execution_scope')=='offline_body_preview' or plan.get('added_body_parts') or plan.get('body_preview'):
+            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.sent=False
             self.status('body_preview_blocked',appearance_verified=False,
                 reason='Offline body plans cannot be sent; native validation and explicit approval are required')
             return False
         if not plan.get('enabled'):
-            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.identity=None
-            self.expected={};self.sent=False;self.batch_index=0
-            self.status('disabled',reason=plan.get('reason','plan_disabled'))
-            return False
-        if plan.get('unsupported_selected_assets') or plan.get('deferred_model_assets'):
-            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.expected={}
-            self.sent=False;self.identity=None;self.batch_index=0
-            self.status('incomplete_appearance_blocked',appearance_verified=False,
-                unsupported_asset_count=len(plan.get('unsupported_selected_assets',[])),
-                deferred_model_count=len(plan.get('deferred_model_assets',[])),
-                reason='The selected outfit is incomplete; a partial plan cannot be applied')
-            return False
+            self.mtime=mtime;self.plan=None;return False
         payloads=[bytes.fromhex(value) for value in plan.get('payloads_hex',[plan['payload_hex']])]
         identity=plan['client_random']+hashlib.sha256(b''.join(payloads)).hexdigest()
         if identity==self.identity:
             self.mtime=mtime;self.plan=plan;return True
         keyfile=Path(plan['keys_file']).resolve()
-        if not keyfile.is_relative_to((ROOT/'diagnostics/game-udp').resolve()):raise ValueError('Session key path outside diagnostic captures')
+        if not keyfile.is_relative_to(diagnostics_root()/'game-udp'):raise ValueError('Session key path outside diagnostic captures')
         contexts={}
         suite=CipherSuite[plan.get('cipher_suite','AES_256_GCM_SHA384')]
         for line in keyfile.read_text().splitlines():

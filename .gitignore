@@ -21,3 +21,11 @@
 __pycache__/
 .venv/
 .DS_Store
+
+# Desktop UI resources retained from the Windows workspace.
+!/*.html
+!/studio/
+/studio/*
+!/studio/*.lua
+!/studio/*.luau
+!/studio/*.md

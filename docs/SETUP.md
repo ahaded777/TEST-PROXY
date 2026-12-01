@@ -1,21 +1,18 @@
 # Setup and commands
 
-For the current macOS port, use [MACOS.md](MACOS.md) and `./setup_mac.sh`. The PowerShell commands and Windows environment snapshot below describe the original platform.
-
 These instructions describe the current scripts. They do not claim that an untested friend's PC will work without changes. Read [the sharing checklist](SHARING.md) first.
 
 ## Platform and dependencies
 
 The observed environment is Windows with PowerShell 5.1 and Python **3.12.10**. The main interception path uses mitmproxy's Windows local redirector and its driver. Python's standard library alone is insufficient.
 
-The dependency files currently cover only part of the project:
+The root files support basic and headshot-focused use; `requirements-windows.txt` records the observed Windows development baseline:
 
 | File or component | Dependencies |
 | --- | --- |
-| `requirements.txt` | `mitmproxy>=10.0` |
+| `requirements.txt` | Broad `mitmproxy>=10.0` constraint for existing installations. |
 | `requirements-headshots.txt` | NumPy, Pillow, `DracoPy==2.2.0` |
-| Current game transport/decoder path | Also needs `aioquic` and `zstandard`. |
-| Process/soak monitoring | `psutil`. |
+| `requirements-windows.txt` | Pins the observed relay, Windows redirector, headshot, game transport, and process-monitoring dependencies. |
 | Optional binary-inspection utilities | Some use `capstone` and `pefile`; these are not needed merely to read the documentation. |
 
 Versions present when the local regression suite passed:
@@ -24,12 +21,12 @@ Versions present when the local regression suite passed:
 mitmproxy 11.1.3             mitmproxy-windows 0.11.5
 cryptography 44.0.3         h11 0.14.0
 hpack 4.1.0                aioquic 1.2.0
-zstandard 0.23.0           numpy 2.3.5
-Pillow 12.0.0              DracoPy 2.2.0
+zstandard 0.23.0           numpy 2.5.5
+Pillow 13.0.0              DracoPy 2.2.0
 psutil 7.0.0
 ```
 
-This is an environment snapshot, not a complete lockfile. In particular, the project imports mitmproxy internals, so the broad `>=10.0` requirement does not establish compatibility with every later release.
+The Windows manifest pins the direct dependencies used in this workspace; it does not lock every transitive package. In particular, the project imports mitmproxy internals, and compatibility with other mitmproxy releases is not established.
 
 Example installation in a separate environment, after obtaining the required source dependencies:
 
@@ -37,39 +34,45 @@ Example installation in a separate environment, after obtaining the required sou
 Set-Location -LiteralPath 'C:\Projects\XmodzProxy'
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt -r requirements-headshots.txt
-python -m pip install aioquic==1.2.0 zstandard==0.23.0 psutil==7.0.0
+python -m pip install -r requirements-windows.txt
 ```
+
+This manifest records the versions used for local verification; it has not yet been validated by a clean-machine installation. Optional binary-inspection tools such as `capstone` and `pefile` are intentionally not part of the baseline.
+
+The current desktop and relay use the project `diagnostics` directory in source mode. Frozen builds use `%LOCALAPPDATA%\XMODZ\diagnostics`; `xmodz_paths.py` copies selected local settings and avatar caches without deleting the old files or copying session keys/captures. This path resolver is implemented, but a packaged build has not yet been produced or clean-install verified.
 
 Replace the example folder with the actual location. Activation is subject to the PC's existing PowerShell policy; do not change security policy just to copy these commands. The launch scripts resolve `python` from the current environment.
 
-## Paths that must be adapted
+## Roblox Player discovery
 
-Several launchers hardcode this workstation's player directory:
+The operational launchers use `resolve_roblox_player.ps1` to search the standard Roblox and Fishstrap `Versions` folders and select the most recently modified `RobloxPlayerBeta.exe`. The WebView process scope and soak monitor use the matching Python resolver in `roblox_webview_processes.py`.
 
-```text
-C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa
+If more than one Player installation is present, choose the intended executable explicitly before launching XMODZ:
+
+```powershell
+$env:XMODZ_ROBLOX_PLAYER = 'C:\Path\To\RobloxPlayerBeta.exe'
 ```
 
-Inspect `$versionDir` in:
+You may also set this variable to the installation's version directory. The launcher validates the selected executable. A Roblox update can still change protocol behavior; path discovery does not guarantee version compatibility.
 
-- `start_currency_edit.ps1`
-- `launch_keylog_test.ps1`
-- `start_purchase_capture.ps1`
-- `start_cosmetic_preview_player.ps1`
-
-Also review the version-specific `PLAYER` constant in `roblox_webview_processes.py` if using the embedded-browser preview. It must identify the intended installed Player before its WebView descendants can be selected.
-
-On another PC, use that PC's actual installed `RobloxPlayerBeta.exe` directory. A Roblox update can change the directory and protocol behavior. No automatic version compatibility guarantee exists.
-
-Two research source trees are expected at these relative locations:
+The decoder-dependent tests and a few research tools use two separate source trees. They are not installed by `requirements-windows.txt`. On this workstation they are under `New folder/udp-research`:
 
 ```text
-diagnostics/udp-research/modern-decoder/src/
-diagnostics/udp-research/decoder/python/
+New folder/udp-research/modern-decoder/src/
+New folder/udp-research/decoder/python/
 ```
 
-The first provides imports such as `core.state` and `packets.value_decoder`; the second provides `rbxraknet`. They are not replaced by installing the two root requirements files. Preserve source provenance and license obligations; do not copy their private session-key files or entire working directories. See [SHARING.md](SHARING.md).
+Run the suite from PowerShell with `./run_tests.ps1`. It uses `.venv` when present, finds these source trees in the workspace, and adds them to `PYTHONPATH` for that run. If the trees live elsewhere, set `XMODZ_DECODER_ROOT` or pass `-DecoderRoot`; the value must be their parent folder containing both subfolders. The first tree provides imports such as `core.state` and `packets.value_decoder`; the second provides `rbxraknet`. Preserve source provenance and license obligations; do not copy their private session-key files or entire working directories. See [SHARING.md](SHARING.md).
+
+## Launch the XMODZ desktop app
+
+After setting up the project environment, run the local-first desktop shell:
+
+```powershell
+.\start_xmodz.ps1
+```
+
+The launcher uses the project `.venv` when available, otherwise it uses `python` from `PATH`. It opens `xmodz_desktop.py`; it does not start Roblox or the interception relay automatically. Start/stop the existing preview helper from the app's Settings page only when you intend to use that mode. The app's purchases and avatar edits are local simulations.
 
 ## Choose a mode deliberately
 

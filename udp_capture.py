@@ -5,18 +5,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-def dominant_peer(metadata):
-    """A synthetic envelope still contains genuine direct-QUIC traffic."""
-    peers=Counter()
-    for row in metadata:
-        peer=row.get('peer')
-        if (isinstance(peer,(list,tuple)) and len(peer)==2 and isinstance(peer[0],str)
-                and type(peer[1]) is int and 0<peer[1]<65536):
-            peers[tuple(peer)]+=1
-    if not peers:raise ValueError('Waiting for a captured game peer')
-    return peers.most_common(1)[0][0]
-
-
 class GameCapture:
     def __init__(self, root, limit=16 * 1024 * 1024, packet_limit=20000,_session_only=False,_directory=None):
         self.base_root=Path(root)
@@ -54,13 +42,10 @@ class GameCapture:
         return offset
 
     def record(self, flow, message):
-        # DNS transaction IDs can look like QUIC fixed bits. They are not game
-        # captures and must retain the proxy's normal DNS handling.
-        if flow.server_conn.address and flow.server_conn.address[1] in (53,5353):return
         payload = message.content
         offset=self.quic_offset(payload)
         flow_id=str(flow.client_conn.id)
-        if not self.session_only and offset is not None and message.from_client and payload[offset]&0x80:
+        if not self.session_only and offset and message.from_client and payload[offset]&0x80:
             from aioquic.buffer import Buffer
             from aioquic.quic.packet import pull_quic_header,QuicPacketType
             header=pull_quic_header(Buffer(data=payload[offset:]))
@@ -69,10 +54,9 @@ class GameCapture:
                 child=GameCapture(self.base_root,self.limit,self.packet_limit,True,directory)
                 self.sessions[flow_id]=child
                 (child.root/'game-session-marker.json').write_text(json.dumps({'flow_id':flow_id,
-                    'peer':flow.server_conn.address,'game_session':False,'replication_verified':False,
-                    'transport_envelope':'rupp' if offset else 'direct_quic'},indent=2))
+                    'peer':flow.server_conn.address,'game_session':True},indent=2))
                 if len(self.sessions)>8:self.sessions.pop(next(iter(self.sessions)))
-                print('[GAME CAPTURE] New QUIC candidate; game replication not verified',flush=True)
+                print('[GAME CAPTURE] New game session detected',flush=True)
         if not self.session_only and flow_id in self.sessions:
             self.sessions[flow_id].record(flow,message)
             return

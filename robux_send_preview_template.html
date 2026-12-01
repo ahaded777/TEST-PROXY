@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Robux Send Test Preview</title>
+  <style>
+    :root{font-family:"Builder Sans",Arial,Helvetica,sans-serif;color:#232527;background:#fff;--blue:#335fff;--soft:#f2f4f5;--line:#e4e5e9}
+    *{box-sizing:border-box}body{margin:0}.top{height:64px;background:#f1f2f4;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:center;position:relative;padding:0 28px}
+    .balance{text-align:center;font-size:18px;font-weight:600}.preview-label{display:block;color:#687080;font-size:10px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:3px}.preview-chip{position:absolute;left:24px;top:21px;padding:5px 9px;border-radius:12px;background:#fff1c7;color:#755500;font-size:10px;font-weight:700;letter-spacing:.04em}
+    .pill{position:absolute;right:5%;top:12px;display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:28px;background:#fff}.coin{width:23px;height:23px;display:block}.count{font-size:20px;font-weight:700;min-width:35px}
+    button{font:inherit;cursor:pointer;border:0}.send{background:#e4e5e9;border-radius:9px;padding:10px 16px;font-size:13px;font-weight:700;color:#25262b}.send:hover{background:#d8dae0}
+    main{max-width:800px;margin:65px auto;padding:0 24px}.hero{position:relative;isolation:isolate;text-align:center;margin-bottom:58px;padding-top:14px}.hero:before{content:"";position:absolute;z-index:-1;left:50%;top:-72px;transform:translateX(-50%);width:min(1050px,112vw);height:325px;pointer-events:none;opacity:.8;background:repeating-radial-gradient(ellipse at 50% 145%,transparent 0 18px,#f0f1f3 19px 20px,transparent 21px 38px);mask-image:linear-gradient(to bottom,transparent 0%,#000 22%,#000 78%,transparent 100%)}.hero h1{font-size:54px;line-height:1.05;margin:0 0 42px;font-weight:750;letter-spacing:-.04em}.hero h2{font-size:25px;margin:0}
+    .packages{background:#f6f6f8;border-radius:16px;padding:15px 20px;display:grid;gap:9px}.package{display:grid;grid-template-columns:1fr 200px;gap:18px;align-items:center;min-height:50px}.package-info{display:flex;align-items:center;gap:9px;min-width:0}.coinmark{width:22px;height:22px;flex:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 21 7v10l-9 5-9-5V7z' fill='none' stroke='%2322252a' stroke-width='2'/%3E%3Cpath d='m12 6 5 3v6l-5 3-5-3V9z' fill='none' stroke='%2322252a' stroke-width='2'/%3E%3C/svg%3E");background-size:contain}.amount{font-size:24px;font-weight:700;white-space:nowrap}.unit{font-size:16px;font-weight:600;white-space:nowrap}.old-amount{font-size:18px;font-weight:700;color:#687080;text-decoration:line-through;white-space:nowrap}.old-amount:before{content:"";display:inline-block;width:17px;height:17px;margin-right:4px;vertical-align:-3px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 21 7v10l-9 5-9-5V7z' fill='none' stroke='%23687080' stroke-width='2'/%3E%3Cpath d='m12 6 5 3v6l-5 3-5-3V9z' fill='none' stroke='%23687080' stroke-width='2'/%3E%3C/svg%3E") center/contain no-repeat}.bonus{border-radius:14px;background:#e7e8ec;padding:5px 10px;font-size:11px;font-weight:700;white-space:nowrap}.price{height:40px;border-radius:8px;background:#dedfe5;display:grid;place-items:center;font-weight:700;font-size:14px;color:#555}.note{margin:22px 0 0;text-align:center;color:#747985;font-size:13px}.new-roblox{margin:38px 0 0}.new-head{display:flex;justify-content:space-between;align-items:center}.new-head h2{display:flex;align-items:center;gap:12px;font-size:25px;margin:0}.new-head a{color:#34363a;font-size:13px;font-weight:700}
+    .controls{margin:40px auto 0;max-width:540px;background:#fbfbfc;border:1px solid var(--line);border-radius:14px;padding:18px}.controls h3{margin:0 0 14px;font-size:16px}.control-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.control-row label{font-size:13px;font-weight:600}.control-row input{width:150px;border:1px solid #cfd2da;border-radius:8px;padding:9px 10px;font:inherit}.set{background:#e4e5e9;border-radius:8px;padding:10px 14px;font-weight:700}.hint{font-size:12px;color:#737987;margin:12px 0 0}
+    .shade{position:fixed;inset:0;background:rgba(20,21,23,.66);display:none;align-items:center;justify-content:center;padding:20px}.shade.open{display:flex}.dialog{width:min(576px,100%);background:#f7f7f8;border-radius:20px;box-shadow:0 16px 44px #0004;overflow:hidden}.dialog-head{height:66px;display:flex;align-items:center;gap:10px;padding:0 24px;border-bottom:1px solid #e3e4e8}.dialog-head h2{margin:0;font-size:21px;font-weight:700;flex:1}.robux-mark{width:26px;height:26px;flex:none}.account-chip{display:flex;align-items:center;gap:5px;color:#454950;font-size:15px;font-weight:700;margin-right:8px}.close-dialog{width:32px;height:32px;border-radius:50%;background:transparent;color:#34363a;font-size:25px;line-height:1}.close-dialog:hover{background:#e8e8eb}.demo-flag{margin:12px 24px 0;padding:7px 10px;border-radius:7px;background:#fff1c7;color:#755500;font-size:11px;font-weight:700;letter-spacing:.03em;text-align:center}.dialog-body{padding:16px 26px 20px;text-align:center}.recipient-preview{display:flex;flex-direction:column;align-items:center;gap:8px;margin:4px 0 12px;position:relative;padding-bottom:12px}.recipient-preview:after{content:"";position:absolute;bottom:0;left:-26px;right:-26px;border-bottom:1px solid #d4d6dc}.avatar{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#e7e6f3,#c7d0e7);color:#39415c;font-size:30px;font-weight:700;border:3px solid white;box-shadow:0 1px 5px #0002}.recipient-input{width:min(280px,100%);height:28px;border:0;background:transparent;text-align:center;font:inherit;font-weight:700;font-size:15px;color:#25272b;outline:none}.amount-display{display:flex;align-items:center;justify-content:center;gap:12px;margin:12px 0 18px;font-size:48px;font-weight:750}.amount-display .coin{width:44px;height:44px}.amount-options{display:flex;justify-content:center;gap:9px;margin-bottom:18px}.amount-option{min-width:91px;height:48px;padding:0 12px;border-radius:10px;background:#e2e3e8;color:#27292d;font-weight:700;font-size:16px;border:1px solid transparent}.amount-option.selected{background:#fff;border-color:#b9bdc7;box-shadow:0 1px 2px #0001}.next-button{width:100%;height:48px;border-radius:10px;background:var(--blue);color:#fff;font-weight:700;font-size:16px}.modal-note{margin:12px 0 0;color:#606672;font-size:12px}.message{min-height:18px;margin-top:10px;color:#b33;font-size:13px}.message.ok{color:#168447}.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#202126;color:#fff;padding:12px 18px;border-radius:10px;display:none;font-size:14px}.toast.show{display:block}
+    .flow-screen[hidden]{display:none}.search-title{text-align:left;margin:10px 0 8px;font-size:15px;font-weight:700}.search-input{width:100%;height:44px;border:0;border-radius:8px;background:#e9eaed;padding:0 14px;font:inherit;color:#24262a;outline:none}.search-input:focus{box-shadow:0 0 0 2px #335fff}.search-results{max-height:250px;overflow:auto;margin-top:10px}.user-result{width:100%;display:flex;align-items:center;gap:12px;padding:10px;border-radius:9px;background:transparent;text-align:left;color:#24262a}.user-result:hover,.user-result:focus{background:#e9eaed}.user-avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#e7e6f3,#c7d0e7);color:#39415c;font-weight:700;font-size:18px;flex:none}.user-lines{display:grid;gap:3px}.user-name{font-size:14px;font-weight:700}.user-handle{font-size:12px;color:#676d78}.search-empty{padding:16px 8px;color:#676d78;font-size:13px;text-align:center}.selected-user-name{font-size:15px;font-weight:700}.back-search{display:block;margin:0 auto 12px;background:transparent;color:#335fff;font-weight:700;font-size:13px}.next-button:disabled{background:#aebeff;cursor:not-allowed}.modal-note{line-height:1.4}
+    @media(max-width:650px){.pill{right:10px}.preview-chip{left:8px;top:23px;font-size:8px;padding:4px 6px}.hero h1{font-size:36px}.top{justify-content:flex-start}.balance{font-size:15px}.package{grid-template-columns:1fr 92px}.package-info{gap:6px;flex-wrap:wrap}.coinmark{width:19px;height:19px}.amount{font-size:20px}.unit{font-size:14px}.old-amount{font-size:15px}.old-amount:before{width:14px;height:14px}.bonus{font-size:10px;padding:4px 7px}.dialog-head{padding:0 16px}.demo-flag{margin-left:16px;margin-right:16px}.dialog-body{padding:14px 16px 18px}.amount-display{font-size:40px}.amount-display .coin{width:38px;height:38px}.amount-options{gap:6px}.amount-option{min-width:0;flex:1;padding:0 7px;font-size:14px}}
+  </style>
+</head>
+<body>
+  <header class="top">
+    <span class="preview-chip">TEST PREVIEW</span>
+    <div class="pill" aria-label="Test balance">
+      <svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z" fill="none" stroke="#22252a" stroke-width="2"/><path d="m12 6 5 3v6l-5 3-5-3V9l5-3Z" fill="none" stroke="#22252a" stroke-width="2"/></svg>
+      <span class="count" id="pillBalance">__BALANCE_FORMATTED__</span>
+      <button class="send" id="openSend">↑ &nbsp;Send</button>
+    </div>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Enjoy up to 25%<br>more Robux</h1>
+      <h2>Robux packages</h2>
+    </section>
+    <section class="packages" aria-label="Package preview">
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">24,000</span><span class="unit">Robux</span><span class="old-amount">22,500</span><span class="bonus">+ 1,500 more</span></div><div class="price">$199.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">11,000</span><span class="unit">Robux</span><span class="old-amount">10,000</span><span class="bonus">+ 1,000 more</span></div><div class="price">$99.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">5,250</span><span class="unit">Robux</span><span class="old-amount">4,500</span><span class="bonus">+ 750 more</span></div><div class="price">$49.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">3,625</span><span class="unit">Robux</span><span class="old-amount">3,150</span><span class="bonus">+ 475 more</span></div><div class="price">$34.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">2,000</span><span class="unit">Robux</span><span class="old-amount">1,700</span><span class="bonus">+ 300 more</span></div><div class="price">$19.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">1,500</span><span class="unit">Robux</span><span class="old-amount">1,200</span><span class="bonus">+ 300 more</span></div><div class="price">$14.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">1,000</span><span class="unit">Robux</span><span class="old-amount">800</span><span class="bonus">+ 200 more</span></div><div class="price">$9.99</div></div>
+      <div class="package"><div class="package-info"><span class="coinmark" aria-hidden="true"></span><span class="amount">500</span><span class="unit">Robux</span><span class="old-amount">400</span><span class="bonus">+ 100 more</span><span class="bonus">For you</span></div><div class="price" style="background:#335fff;color:#fff">$4.99</div></div>
+    </section>
+    <section class="new-roblox">
+      <div class="new-head">
+        <h2><svg class="robux-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z" fill="none" stroke="#303236" stroke-width="1.7"/><path d="m12 6 5 3v6l-5 3-5-3V9l5-3Z" fill="none" stroke="#303236" stroke-width="1.7"/></svg> New on Roblox</h2>
+        <a href="#new-on-roblox">Learn more</a>
+      </div>
+      <div id="new-on-roblox"></div>
+    </section>
+  </main>
+
+  <div class="shade" id="shade" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+    <section class="dialog">
+      <div class="dialog-head">
+        <svg class="robux-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z" fill="none" stroke="#303236" stroke-width="2"/><path d="m12 6 5 3v6l-5 3-5-3V9l5-3Z" fill="none" stroke="#303236" stroke-width="2"/></svg>
+        <h2 id="dialogTitle">Send Robux</h2>
+        <div class="account-chip"><span aria-hidden="true">⬡</span><span id="dialogBalance">__BALANCE_FORMATTED__</span></div>
+        <button class="close-dialog" id="closeSend" aria-label="Close">×</button>
+      </div>
+      <div class="demo-flag">LOCAL TEST PREVIEW · NO ROBUX TRANSFER</div>
+      <div class="dialog-body">
+        <section class="flow-screen" id="searchScreen">
+          <div class="search-title">Search by username</div>
+          <input class="search-input" id="searchUser" autocomplete="off" placeholder="Search test users" aria-label="Search test users">
+          <div class="search-results" id="searchResults" aria-live="polite"></div>
+        </section>
+        <section class="flow-screen" id="sendScreen" hidden>
+          <button class="back-search" id="backSearch">‹ &nbsp; Search again</button>
+          <div class="recipient-preview">
+            <div class="avatar" id="avatarLetter" aria-hidden="true">?</div>
+            <div class="selected-user-name" id="selectedUserName"></div>
+          </div>
+          <div class="amount-display"><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z" fill="none" stroke="#22252a" stroke-width="2"/><path d="m12 6 5 3v6l-5 3-5-3V9l5-3Z" fill="none" stroke="#22252a" stroke-width="2"/></svg><span id="selectedAmount">0</span></div>
+          <div class="amount-options" role="group" aria-label="Choose a test amount">
+            <button class="amount-option" data-amount="25">⬡ &nbsp;25</button>
+            <button class="amount-option" data-amount="50">⬡ &nbsp;50</button>
+            <button class="amount-option" data-amount="100">⬡ &nbsp;100</button>
+            <button class="amount-option" data-amount="200">⬡ &nbsp;200</button>
+          </div>
+          <button class="next-button" id="confirmSend" disabled>Next</button>
+          <p class="modal-note">Only this page's test values change. Your Roblox balance stays unchanged.</p>
+          <div class="message" id="message" aria-live="polite"></div>
+        </section>
+      </div>
+    </section>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    (() => {
+      let balance = __BALANCE__;
+      let selectedAmount = 0;
+      const recipients = {};
+      const demoUsers = [
+        {username: 'StudioTester', displayName: 'Studio Tester'},
+        {username: 'PreviewPlayer01', displayName: 'Preview Player'},
+        {username: 'SampleBuilder', displayName: 'Sample Builder'}
+      ];
+      const fmt = n => n.toLocaleString('en-US');
+      const render = () => { document.getElementById('pillBalance').textContent = fmt(balance); document.getElementById('dialogBalance').textContent = fmt(balance); };
+      const shade = document.getElementById('shade');
+      const message = document.getElementById('message');
+      const searchInput = document.getElementById('searchUser');
+      const searchResults = document.getElementById('searchResults');
+      const searchScreen = document.getElementById('searchScreen');
+      const sendScreen = document.getElementById('sendScreen');
+      const avatarLetter = document.getElementById('avatarLetter');
+      let selectedUser = null;
+      const renderSearch = () => {
+        const query = searchInput.value.trim().toLowerCase();
+        searchResults.replaceChildren();
+        if (!query) {
+          const hint = document.createElement('div');
+          hint.className = 'search-empty';
+          hint.textContent = 'Search the sample users available in this test.';
+          searchResults.appendChild(hint);
+          return;
+        }
+        const matches = demoUsers.filter(user => user.username.toLowerCase().includes(query) || user.displayName.toLowerCase().includes(query));
+        if (!matches.length) {
+          const empty = document.createElement('div');
+          empty.className = 'search-empty';
+          empty.textContent = 'No matching sample users.';
+          searchResults.appendChild(empty);
+          return;
+        }
+        matches.forEach(user => {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'user-result';
+          const avatar = document.createElement('span');
+          avatar.className = 'user-avatar';
+          avatar.textContent = user.displayName.charAt(0).toUpperCase();
+          const lines = document.createElement('span');
+          lines.className = 'user-lines';
+          const name = document.createElement('span');
+          name.className = 'user-name';
+          name.textContent = user.displayName;
+          const handle = document.createElement('span');
+          handle.className = 'user-handle';
+          handle.textContent = '@' + user.username;
+          lines.append(name, handle);
+          row.append(avatar, lines);
+          row.addEventListener('click', () => {
+            selectedUser = user;
+            avatarLetter.textContent = user.displayName.charAt(0).toUpperCase();
+            document.getElementById('selectedUserName').textContent = user.displayName;
+            selectedAmount = 0;
+            document.getElementById('selectedAmount').textContent = '0';
+            document.querySelectorAll('.amount-option').forEach(item => item.classList.remove('selected'));
+            document.getElementById('confirmSend').disabled = true;
+            message.textContent = '';
+            searchScreen.hidden = true;
+            sendScreen.hidden = false;
+          });
+          searchResults.appendChild(row);
+        });
+      };
+      searchInput.addEventListener('input', renderSearch);
+      document.getElementById('backSearch').addEventListener('click', () => {
+        sendScreen.hidden = true;
+        searchScreen.hidden = false;
+        selectedUser = null;
+      });
+      document.querySelectorAll('.amount-option').forEach(option => option.addEventListener('click', () => {
+        selectedAmount = Number(option.dataset.amount);
+        document.getElementById('selectedAmount').textContent = fmt(selectedAmount);
+        document.querySelectorAll('.amount-option').forEach(item => item.classList.toggle('selected', item === option));
+        document.getElementById('confirmSend').disabled = false;
+        message.textContent = '';
+      }));
+      document.getElementById('openSend').addEventListener('click', () => {
+        message.textContent = '';
+        message.className = 'message';
+        selectedUser = null;
+        searchInput.value = '';
+        searchScreen.hidden = false;
+        sendScreen.hidden = true;
+        renderSearch();
+        shade.classList.add('open');
+        searchInput.focus();
+      });
+      const closeDialog = () => shade.classList.remove('open');
+      document.getElementById('closeSend').addEventListener('click', closeDialog);
+      document.getElementById('confirmSend').addEventListener('click', () => {
+        if (!selectedUser || selectedAmount < 1) { message.textContent = 'Choose a sample user and an amount.'; return; }
+        if (selectedAmount > balance) { message.textContent = 'Not enough test balance.'; return; }
+        balance -= selectedAmount;
+        const recipientKey = selectedUser.username.toLowerCase();
+        recipients[recipientKey] = (Number(recipients[recipientKey]) || 0) + selectedAmount;
+        render();
+        message.textContent = `TEST SIMULATION: would send ${fmt(selectedAmount)} to ${selectedUser.displayName}. No Robux was transferred.`;
+        message.className = 'message ok';
+        const toast = document.getElementById('toast'); toast.textContent = 'Simulated send — test only'; toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 2200);
+      });
+      shade.addEventListener('click', event => { if (event.target === shade) shade.classList.remove('open'); });
+      render();
+    })();
+  </script>
+</body>
+</html>

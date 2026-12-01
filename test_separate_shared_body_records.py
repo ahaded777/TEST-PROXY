@@ -39,7 +39,9 @@ class SeparateSharedBodyTests(unittest.TestCase):
         with self.assertRaises(ValueError):candidate(bytes(damaged),item['record_start'],state)
 
     def test_shared_table_packet_and_malformed_lengths(self):
-        packet=Path('diagnostics/real-avatar-comparison/shared-data-packet.bin').read_bytes()
+        fixture=Path('diagnostics/real-avatar-comparison/shared-data-packet.bin')
+        if not fixture.exists():self.skipTest('Private shared-data packet fixture required')
+        packet=fixture.read_bytes()
         table=separate_shared_data(packet)
         self.assertEqual(list(table.values()),[b'CSGPHS\0\0\0\0BLOCK'])
         with self.assertRaises(ValueError):separate_shared_data(packet+b'garbage')

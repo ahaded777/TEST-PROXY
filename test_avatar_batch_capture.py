@@ -8,36 +8,6 @@ import capture_avatar_assets as capture
 
 
 class BatchCaptureTests(unittest.TestCase):
-    def test_older_short_asset_ids_and_version_aliases_are_matched_by_route(self):
-        with patch.object(capture,'TARGETS',{12345}),patch.object(capture,'ALIASES',{67890:12345}):
-            for path in ('/v1/asset/?id=12345','/v2/assetId/12345',
-                         '/v1/asset/?assetVersionId=67890','/v1/assetVersionId/67890'):
-                with self.subTest(path=path):
-                    self.assertEqual(capture.target_id('assetdelivery.roblox.com',path),12345)
-            self.assertIsNone(capture.target_id('assetdelivery.roblox.com','/v3/assets/batch?nonce=12345'))
-            self.assertIsNone(capture.target_id('other.example','/v1/asset/?id=12345'))
-
-    def test_v3_single_location_downloads_selected_model(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);asset=12345
-            body=json.dumps({'assets':[{'assetId':asset,'requestId':'model',
-                'location':'https://test.rbxcdn.com/public-model'}]}).encode()
-            request=json.dumps({'assets':[{'asset':asset,'requestId':'model'}]}).encode()
-            class Response:
-                def read(self,n):return b'<roblox!synthetic-model'
-                def __enter__(self):return self
-                def __exit__(self,*args):pass
-            def thread(*,target,daemon):return SimpleNamespace(start=target)
-            with patch.object(capture,'ROOT',root),patch.object(capture,'TARGETS',{asset}), \
-                 patch.object(capture,'ALIASES',{}),patch.object(capture,'RENDER_TARGETS',set()), \
-                 patch.object(capture,'SEEN',set()),patch.object(capture,'refresh_targets'), \
-                 patch.object(capture.threading,'Thread',side_effect=thread), \
-                 patch.object(capture.urllib.request,'urlopen',return_value=Response()) as download:
-                capture.capture(SimpleNamespace(host='assetdelivery.roblox.com',capture_avatar_assets=True),
-                    '/v3/assets/batch',200,[],body,request)
-                self.assertEqual((root/f'{asset}.rbxm').read_bytes(),b'<roblox!synthetic-model')
-                download.assert_called_once_with('https://test.rbxcdn.com/public-model',timeout=15)
-
     def test_cdn_gzip_texture_is_decompressed_before_saving_render_input(self):
         import gzip
         with tempfile.TemporaryDirectory() as directory:

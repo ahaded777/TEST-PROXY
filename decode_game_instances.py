@@ -11,6 +11,7 @@ import zstandard
 from collections import Counter
 from pathlib import Path
 from aioquic.buffer import Buffer
+from xmodz_paths import diagnostics_root
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'diagnostics/udp-research/modern-decoder/src'))
@@ -80,10 +81,6 @@ def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=F
                 if kind==0: value={'kind':'none'}
                 elif kind==1: value={'kind':'uri','uri':reader.read(reader.varuint()).decode('utf-8')}
                 else: raise ValueError(f'unsupported current Content union kind {kind}')
-            elif prop.type_id==12:
-                # Captured NumberValue scale records use little-endian doubles,
-                # just as the current build uses little-endian float values.
-                value=f'{struct.unpack("<d",reader.read(8))[0]:.6f}'
             else:
                 value=read_typed_value(reader,prop.type_id,state,prop.enum_id,deferred=deferred)
             props.append({'name':prop.name,'type':prop.type_id,'value':value,
@@ -157,7 +154,7 @@ def streamed_candidates(packet,state):
 
 
 def decode(capture=None):
-    capture=Path(capture) if capture else ROOT/'diagnostics/game-udp/20261127-225613'
+    capture=Path(capture) if capture else diagnostics_root()/'game-udp/20261127-225613'
     state=DecoderState()
     streams=list((capture/'payloads').glob('server-*.bin'))
     if not streams:raise ValueError('Waiting for authenticated server replication streams')
@@ -184,7 +181,7 @@ def decode(capture=None):
     failures=Counter()
     root=None
     player=None
-    own_id=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())['activeUserId']
+    own_id=json.loads((diagnostics_root()/'local-inventory.json').read_text())['activeUserId']
     own_player_records=[]
     shared_data={}
     while not buf.eof():
@@ -252,10 +249,6 @@ def decode(capture=None):
     (capture/'instances-candidates.json').write_text(json.dumps(list(instances.values()),indent=2))
     (capture/'own-character-candidates.json').write_text(json.dumps(own,indent=2))
     (capture/'replication-report.json').write_text(json.dumps(report,indent=2))
-    marker=capture/'game-session-marker.json'
-    if root and marker.exists():
-        from atomic_game_plan import publish
-        publish(marker,{**json.loads(marker.read_text()),'game_session':True,'replication_verified':True})
     (capture/'shared-data-table.json').write_text(json.dumps({k:v.hex() for k,v in shared_data.items()},indent=2))
     return report
 

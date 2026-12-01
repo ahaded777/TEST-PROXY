@@ -1,9 +1,5 @@
 # Development, testing, and evidence
 
-The macOS port and its current verification are described in [MACOS.md](MACOS.md). `roblox_runtime.py` and `roblox_launcher.py` provide discovery and bounded lifecycle control; `macho_static.py` provides native static binary inspection. The historical Windows test evidence below remains separate from Mac validation.
-
-The 1 December Mac run completed with **252 tests, OK, 18 skipped**. The selected 18-item outfit passed isolated native Studio NPC checks, but the complete look still fails in the live game, including a fresh client-version-749 test. See [APPEARANCE_INVESTIGATION.md](APPEARANCE_INVESTIGATION.md) for the codec/model changes, graph inspection, public handshake and passive join diagnostics, exact private evidence, and remaining transport limitations.
-
 ## Source map
 
 | Files | Responsibility |
@@ -12,6 +8,10 @@ The 1 December Mac run completed with **252 tests, OK, 18 skipped**. The selecte
 | `roblox_proxy.py` | Older conventional interception/system-proxy implementation. |
 | `local_inventory.py`, `avatar_model.py`, `proxy_urls.py` | Persistent account-scoped state, model validation/projection, category handling, consistent origin-form route parsing. |
 | `local_outfits.py` | Local outfit create/wear/update/delete, details/list projections, purchased Look snapshots. |
+| `xmodz_services.py` | Local-first app services for cached catalog, simulation transactions, avatar edits, outfits, emote slots, optional local headshot control, and guarded Studio place export. |
+| `xmodz_desktop.py`, `start_xmodz.ps1`, `test_xmodz_desktop.py` | Tkinter desktop shell, Windows launcher, and all-page hidden GUI smoke test. |
+| `resolve_roblox_player.ps1`, `roblox_webview_processes.py`, `test_roblox_player_path.py` | Dynamic Player path detection, WebView process scoping, and path resolver tests. |
+| `xmodz_process_status.py`, `test_xmodz_process_status.py` | Read-only relay PID, command-line, and working-directory identity checks. |
 | `local_headshots.py`, `read_avatar_model.py` | Limited portrait rendering and supported binary model parsing. |
 | `capture_avatar_assets.py` | Authorized model/resource capture and local resource mappings. |
 | `local_cosmetic_preview.py`, `roblox_webview_processes.py` | Labeled Plus HTML banner and scoping to Roblox-owned embedded browser processes. |
@@ -29,13 +29,25 @@ The 1 December Mac run completed with **252 tests, OK, 18 skipped**. The selecte
 
 ## Latest local automated verification
 
-On the documentation snapshot date, the command below completed with **167 tests passing in 14.654 seconds** on the existing development workstation:
+The latest workspace run discovered **195 tests**, with **0 failures, 0 errors, and 21 skipped** in 8.591 seconds. `run_tests.ps1` found the separate local decoder source trees and added them to `PYTHONPATH` for the run. A plain unittest discovery without them produced 10 import errors, so use the wrapper or supply the source paths explicitly. The skipped tests depend on unavailable capture fixtures. The XMODZ desktop app service behavior is tested, and the hidden Tk smoke test built all eight pages, including the new headshot setting, without starting external processes. Visual layout and accessibility still need an interactive review.
+
+The regular Windows command is:
 
 ```powershell
-python -m unittest discover -p 'test_*.py'
+.\run_tests.ps1
 ```
 
-Local output is stored in `diagnostics/body-integration-tests.stdout.log` and `diagnostics/body-integration-tests.stderr.log`. PowerShell 5.1 can wrap unittest's stderr progress output as `NativeCommandError`; inspect the Python exit code and final unittest result. Do not equate that wrapper by itself with a failed test.
+The wrapper selects `.venv\Scripts\python.exe` when available, otherwise `python.exe` on `PATH`. Use `-DecoderRoot` or `XMODZ_DECODER_ROOT` if the two external source trees are stored outside their detected locations.
+
+Start the desktop shell on Windows with:
+
+```powershell
+.\start_xmodz.ps1
+```
+
+See [USER_GUIDE.md](USER_GUIDE.md), [COMPATIBILITY.md](COMPATIBILITY.md), and [RELEASE_NOTES.md](RELEASE_NOTES.md) for the current desktop feature boundaries and evidence.
+
+The historical 30 November run reported 167 passing tests in 14.654 seconds. It is separate from the current run above. PowerShell 5.1 can wrap unittest's stderr progress output as `NativeCommandError`; inspect the Python exit code and final unittest result. Do not equate that wrapper by itself with a failed test.
 
 This run did not launch Roblox, start interception, make a real purchase, or perform a new native join/respawn/game-switch visual test.
 

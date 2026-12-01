@@ -2,11 +2,12 @@
 import json
 import struct
 import argparse
-import sys
 import ctypes
 from ctypes import wintypes
 from pathlib import Path
+import capstone
 import numpy as np
+import pefile
 
 ROOT = Path(__file__).resolve().parent
 EXE = Path(r'C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa\RobloxPlayerBeta.exe')
@@ -44,9 +45,6 @@ def read_loaded_text(pid, module_base, pe):
 
 
 def trace(pid=None, module_base=None):
-    if sys.platform!='win32':raise RuntimeError('Windows PE/x64 tracing requires its original build; use inspect_roblox_avatar.py for macOS')
-    import capstone
-    import pefile
     data = EXE.read_bytes()
     pe = pefile.PE(data=data, fast_load=True)
     overrides, loaded_bytes = read_loaded_text(pid, module_base, pe) if pid else ({}, 0)
@@ -138,7 +136,6 @@ if __name__ == '__main__':
     parser.add_argument('--pid', type=int)
     parser.add_argument('--base', type=int)
     args = parser.parse_args()
-    if sys.platform!='win32':parser.error('Windows PE/x64 tracing requires its original build; use inspect_roblox_avatar.py for macOS')
     if bool(args.pid) != bool(args.base):
         parser.error('--pid and --base must be provided together')
     result = trace(args.pid, args.base)

@@ -4,7 +4,6 @@ import ctypes
 import json
 import struct
 import time
-import sys
 from collections import Counter
 from ctypes import wintypes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
@@ -14,7 +13,6 @@ from rbxraknet.aead import counter_candidates
 
 
 def probe(pid, base, seconds=50):
-    if sys.platform!='win32':raise RuntimeError('Windows/x64 crypto-object layouts are not valid for the macOS Player')
     capture=sorted((ROOT/'diagnostics/game-udp').glob('*/packets.hex'))[-1]
     lines=capture.read_text().splitlines()
     packets=[]
@@ -138,5 +136,4 @@ if __name__=='__main__':
     parser.add_argument('pid',type=int)
     parser.add_argument('base',type=int)
     args=parser.parse_args()
-    if sys.platform!='win32':parser.error('Windows/x64 crypto-object layouts are not valid for the macOS Player')
     print(json.dumps(probe(args.pid,args.base),indent=2))

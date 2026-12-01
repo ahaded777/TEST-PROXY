@@ -1,9 +1,9 @@
 """Disassemble specified, normally readable code ranges without changing process memory."""
 import argparse
 import ctypes
-import sys
 from ctypes import wintypes
 from pathlib import Path
+import capstone
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
@@ -12,8 +12,6 @@ if __name__ == '__main__':
     parser.add_argument('rvas', nargs='+', type=lambda x:int(x,0))
     parser.add_argument('--size', type=int, default=1024)
     args = parser.parse_args()
-    if sys.platform!='win32':parser.error('This Windows/x64 memory tool cannot disassemble a live macOS Player; use inspect_roblox_avatar.py for static Mach-O inspection')
-    import capstone
     kernel = ctypes.WinDLL('kernel32',use_last_error=True)
     kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
     kernel.OpenProcess.restype=wintypes.HANDLE

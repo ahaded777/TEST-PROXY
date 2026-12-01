@@ -2,7 +2,11 @@
 import copy
 import json
 import math
+import os
 import re
+import tempfile
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -11,6 +15,7 @@ import local_outfits
 import local_headshots
 import avatar_model
 import body_assets
+from local_state_lock import StateLock
 
 
 ASSET_TYPES = {'hat': 8, 'tshirt': 2, 'shirt': 11, 'pants': 12, 'head': 17,
@@ -34,9 +39,39 @@ ASSET_NAMES={2:'TShirt',8:'Hat',11:'Shirt',12:'Pants',17:'Head',18:'Face',19:'Ge
 ASSET_TYPES.update({name.lower():kind for kind,name in ASSET_NAMES.items()})
 BUNDLE_TYPES={'BodyParts':1,'Animations':2,'AvatarAnimations':2,'Shoes':3,'DynamicHead':4,'DynamicHeadAvatar':5}
 
+_state_locks={}
+_state_locks_guard=threading.Lock()
+
+
+def state_lock(path):
+    key=str(Path(path).resolve()).casefold()
+    with _state_locks_guard:
+        return _state_locks.setdefault(key,StateLock(path))
+
 
 def number(value):
     return int(value) if str(value).isdigit() else None
+
+
+_MISSING = object()
+
+
+def merge_state_changes(base, changed, current):
+    """Keep nonconflicting writes from a relay/desktop with an older snapshot."""
+    def duplicate(value):
+        return _MISSING if value is _MISSING else copy.deepcopy(value)
+    if changed == base:
+        return duplicate(current)
+    if current == base or changed == current:
+        return duplicate(changed)
+    if all(isinstance(v, dict) for v in (base, changed, current)):
+        result = {}
+        for key in base.keys() | changed.keys() | current.keys():
+            value = merge_state_changes(base.get(key, _MISSING), changed.get(key, _MISSING), current.get(key, _MISSING))
+            if value is not _MISSING:
+                result[key] = value
+        return result
+    raise OSError('Local inventory changed in another process. Refresh and retry; no changes were saved.')
 
 
 def inventory_category(entry):
@@ -54,17 +89,77 @@ def inventory_category(entry):
 class LocalInventory:
     def __init__(self, path):
         self.path = Path(path)
+        self._lock=state_lock(self.path)
+        self._disk_bytes = None
         try:
-            self.data = json.loads(self.path.read_text())
+            self._disk_bytes = self.path.read_bytes()
+            self.data = json.loads(self._disk_bytes)
         except (OSError, ValueError):
             self.data = {'metadata': {}, 'purchases': [], 'activeUserId': None}
 
+    def _sync_state(self):
+        try: current = self.path.read_bytes()
+        except FileNotFoundError: current = None
+        if current != self._disk_bytes:
+            try:
+                baseline = json.loads(self._disk_bytes) if self._disk_bytes is not None else {}
+                latest = json.loads(current) if current is not None else {}
+            except (ValueError, UnicodeError):
+                raise OSError('Local inventory changed to an invalid state. Restore a valid backup.') from None
+            self.data = merge_state_changes(baseline, self.data, latest)
+            self._disk_bytes = current
+
     def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix('.tmp')
-        temp.write_text(json.dumps(self.data, indent=2), encoding='utf8')
-        temp.replace(self.path)
+        with self._lock:
+            self._sync_state()
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor,temp_name=tempfile.mkstemp(prefix=f'.{self.path.name}.',suffix='.tmp',dir=self.path.parent)
+            temp=Path(temp_name)
+            try:
+                with os.fdopen(descriptor,'w',encoding='utf8',newline='') as stream:
+                    json.dump(self.data,stream,indent=2)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                saved_bytes = temp.read_bytes()
+                for attempt in range(4):
+                    try:
+                        os.replace(temp,self.path)
+                        self._disk_bytes = saved_bytes
+                        break
+                    except PermissionError:
+                        if attempt==3:raise
+                        time.sleep(.025*(attempt+1))
+            finally:
+                try:temp.unlink()
+                except OSError:pass
         local_headshots.selection_changed()
+
+    def set_preview_balance(self, balance):
+        """Rebuild the local wallet from its starting balance and mock ledger."""
+        remaining = max(0, int(balance))
+        uid = self.data.get('activeUserId')
+        purchases = [p for p in self.data.get('purchases', [])
+                     if uid is None or p.get('userId') == uid]
+        for purchase in reversed(purchases):
+            meta = self.data.get('metadata', {}).get(purchase.get('collectibleItemId'), {})
+            price = number(purchase.get('price'))
+            if price in (None, 0) and not purchase.get('itemSnapshot'):
+                # Repair older resale simulations that saved the item's zero
+                # regular price instead of its positive resale ask.
+                ask = number(meta.get('lowestPrice'))
+                if ask is not None and ask > 0:
+                    price = ask
+                    purchase['price'] = price
+                    purchase['priceCorrectedFromResale'] = True
+            price = max(0, price or 0)
+            remaining = max(0, remaining - price)
+            purchase['balanceAfter'] = remaining
+        self.data['previewBalance'] = remaining
+        self.save()
+
+    def preview_balance(self, fallback=0):
+        value = self.data.get('previewBalance', fallback)
+        return number(value) if number(value) is not None else max(0, int(fallback))
 
     def interested(self, host, target):
         return (host == 'users.roblox.com' and '/users/authenticated' in target
@@ -465,10 +560,13 @@ class LocalInventory:
         if host=='catalog.roblox.com' and bundle_match and isinstance(value,dict):
             bundle_id=int(bundle_match[1])
             cid=str(value.get('collectibleItemId') or 'local-bundle-'+str(bundle_id))
-            self.data['metadata'][cid]={'id':bundle_id,'name':value.get('name',f'Bundle {bundle_id}'),
+            meta={'id':bundle_id,'name':value.get('name',f'Bundle {bundle_id}'),
                 'itemType':'Bundle','assetTypeId':None,'collectibleItemId':cid,
                 'bundleType':BUNDLE_TYPES.get(value.get('bundleType'),number(value.get('bundleType'))),
                 'items':copy.deepcopy(value.get('items',[]))}
+            for field in ('price','priceInRobux','lowestPrice','expectedPrice'):
+                if field in value:meta[field]=copy.deepcopy(value[field])
+            self.data['metadata'][cid]=meta
             self.save()
         if self.startup_notice_route(host,target):
             self.path.parent.mkdir(parents=True,exist_ok=True)
@@ -538,9 +636,17 @@ class LocalInventory:
                             'assetTypeId': asset_type,
                             'itemType': kind,
                             'collectibleItemId': str(cid)}
-                    for extra in ('items','productId','collectibleProductId','bundleType'):
+                    for extra in ('items','productId','collectibleProductId','bundleType',
+                                  'price','priceInRobux','lowestPrice','expectedPrice'):
                         if extra in item:meta[extra]=copy.deepcopy(item[extra])
                         elif extra in old:meta[extra]=copy.deepcopy(old[extra])
+                    for price_key in ('price','priceInRobux','lowestPrice'):
+                        if price_key not in meta:
+                            for nested_key in ('product','collectibleItemDetail'):
+                                detail=item.get(nested_key)
+                                if isinstance(detail,dict) and price_key in detail:
+                                    meta[price_key]=copy.deepcopy(detail[price_key])
+                                    break
                     if isinstance(meta.get('bundleType'),str):meta['bundleType']=BUNDLE_TYPES.get(meta['bundleType'],number(meta['bundleType']))
                     if self.data['metadata'].get(str(cid)) != meta:
                         self.data['metadata'][str(cid)] = meta
@@ -563,16 +669,20 @@ class LocalInventory:
             self.save()
 
     def record(self, target, fields):
-        if not isinstance(fields,dict):return
+        with self._lock:
+            self._sync_state()
+            return self._record_unlocked(target,fields)
+
+    def _record_unlocked(self, target, fields):
+        if not isinstance(fields,dict):return False
         match = re.search(r'/marketplace-sales/v\d+/item/([^/]+)/purchase-(?:item|resale)', target)
         if not match:
-            self.record_purchase_items(target,fields)
-            return
+            return self.record_purchase_items(target,fields)
         uid = number(fields.get('expectedPurchaserId')) or number(fields.get('purchaserId')) or self.data.get('activeUserId')
         # Never guess which account owns a simulated purchase.
         if not uid:
             print('[LOCAL INVENTORY] Waiting for authenticated user identity; purchase not assigned', flush=True)
-            return
+            return False
         self.data['activeUserId'] = uid
         cid = match[1]
         meta = self.data['metadata'].get(cid)
@@ -585,16 +695,58 @@ class LocalInventory:
                     self.observe('catalog.roblox.com', '/v1/catalog/items/details', json.load(response))
             except Exception as error:
                 print(f'[LOCAL INVENTORY] Catalog metadata lookup deferred: {type(error).__name__}', flush=True)
-        if any(p['userId'] == uid and p['collectibleItemId'] == cid for p in self.data['purchases']):
+        price = next((number(fields.get(key)) for key in
+                      ('expectedPrice','expectedPriceInRobux','priceInRobux','price')
+                      if number(fields.get(key)) is not None and number(fields.get(key)) > 0), None)
+        if price is None and meta:
+            # Resale detail responses can report price=0 while the actual ask is
+            # in lowestPrice. Prefer a positive cached price over that sentinel.
+            price = next((number(meta.get(key)) for key in
+                          ('priceInRobux','price','lowestPrice','expectedPrice')
+                          if number(meta.get(key)) is not None and number(meta.get(key)) > 0), None)
+        if price is None:
+            price = next((number(fields.get(key)) for key in
+                          ('expectedPrice','expectedPriceInRobux','priceInRobux','price')
+                          if number(fields.get(key)) is not None), None)
+        if price is None and meta:
+            price = next((number(meta.get(key)) for key in
+                          ('priceInRobux','price','lowestPrice','expectedPrice')
+                          if number(meta.get(key)) is not None), None)
+        # A direct catalog purchase must have a known price. This keeps the local
+        # balance honest instead of silently granting an item at an unknown cost.
+        if price is None:
+            print('[LOCAL INVENTORY] Purchase simulation skipped: item price is unknown', flush=True)
+            return False
+        previous = next((p for p in self.data['purchases']
+                         if p['userId'] == uid and p['collectibleItemId'] == cid), None)
+        if previous:
+            # Migrate a previously recorded zero-cost resale simulation once
+            # metadata reveals its actual ask price.
+            old_price = number(previous.get('price'))
+            if old_price in (None, 0) and price > 0:
+                balance = self.preview_balance()
+                if price > balance:
+                    print(f'[LOCAL INVENTORY] Purchase simulation declined: need {price}, balance {balance}', flush=True)
+                    return False
+                self.data['previewBalance'] = balance - price
+                previous.update({'price': price, 'balanceAfter': balance - price})
+                self.save()
+                print(f'[LOCAL INVENTORY] Corrected local resale charge; {price} deducted; balance {balance - price}', flush=True)
             if meta and meta.get('itemType')=='Bundle':self.expand_bundle(meta,uid)
-            self.save()
-            return
+            return True
+        balance = self.preview_balance()
+        if price > balance:
+            print(f'[LOCAL INVENTORY] Purchase simulation declined: need {price}, balance {balance}', flush=True)
+            return False
+        self.data['previewBalance'] = balance - price
         self.data['purchases'].append({'userId': uid, 'collectibleItemId': cid,
-                                       'created': datetime.now(timezone.utc).isoformat(), 'simulation': True})
+                                       'created': datetime.now(timezone.utc).isoformat(), 'simulation': True,
+                                       'price': price, 'balanceAfter': balance - price})
         self.save()
-        print('[LOCAL INVENTORY] Recorded a local simulated purchase', flush=True)
+        print(f'[LOCAL INVENTORY] Local simulated purchase recorded; {price} deducted; balance {balance - price}', flush=True)
         if meta and meta.get('itemType')=='Bundle':
             self.expand_bundle(meta,uid)
+        return True
 
     def expand_bundle(self,meta,uid):
         for item in meta.get('items',[]):
@@ -604,11 +756,12 @@ class LocalInventory:
             key='local-bundle-asset-'+str(asset)
             self.data['metadata'].setdefault(key,{'id':asset,'name':item.get('name',f'Item {asset}'),
                 'itemType':'Asset','assetTypeId':number(item.get('assetTypeId',item.get('assetType'))),'collectibleItemId':key})
-            self.record('/marketplace-sales/v1/item/'+key+'/purchase-item',{'expectedPurchaserId':uid})
+            self.record('/marketplace-sales/v1/item/'+key+'/purchase-item',{'expectedPurchaserId':uid,
+                'expectedPrice':0})
 
     def record_purchase_items(self,target,fields):
         uid=self.data.get('activeUserId')
-        if not uid:return
+        if not uid:return False
         candidates=[]
         def walk(node):
             if isinstance(node,list):
@@ -619,12 +772,10 @@ class LocalInventory:
                 kind='Bundle' if node.get('itemType') in ('Bundle',2) or node.get('bundleId') else 'Asset'
                 asset=number(node.get('bundleId')) or asset
                 product=number(node.get('productId'))
-                collectible_product=node.get('collectibleProductId')
-                if cid or asset or product or collectible_product:
+                if cid or asset or product:
                     for key,meta in self.data['metadata'].items():
                         if (cid and key==str(cid) or asset and meta.get('id')==asset and meta.get('itemType','Asset')==kind
-                                or product and meta.get('productId')==product
-                                or collectible_product and meta.get('collectibleProductId')==collectible_product):
+                                or product and meta.get('productId')==product):
                             candidates.append(key)
                 for key,item in node.items():
                     if isinstance(item,(dict,list)):walk(item)
@@ -633,8 +784,12 @@ class LocalInventory:
         if bundle:walk({'bundleId':int(bundle[1])})
         product=re.search(r'/purchases/products/(\d+)',target)
         if product:walk({'productId':int(product[1])})
+        success=True
         for cid in dict.fromkeys(candidates):
-            self.record('/marketplace-sales/v1/item/'+cid+'/purchase-item',{'expectedPurchaserId':uid})
+            purchase_fields=dict(fields)
+            purchase_fields.setdefault('expectedPurchaserId',uid)
+            success=self.record('/marketplace-sales/v1/item/'+cid+'/purchase-item',purchase_fields) and success
+        return success
 
     def resolve_bundle(self,meta):
         """Public metadata read only; never submits a purchase or forwards credentials."""

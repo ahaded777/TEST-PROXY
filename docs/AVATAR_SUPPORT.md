@@ -51,7 +51,7 @@ Seamless initial spawning, respawning, and switching between arbitrary games rem
 
 ## Profile images and thumbnails
 
-- The headshot renderer supports a limited neutral head/accessory scene and selected captured mesh formats, not full official Roblox lighting, expressions, body framing, or every material.
+- The headshot renderer supports a limited neutral head/accessory scene and selected captured mesh formats. Neck accessories render only when their attachment matches a captured head anchor. It does not reproduce full official Roblox lighting, expressions, body framing, or every material.
 - Saved outfits can reuse a real source outfit thumbnail when an exact supported source mapping exists. Unmapped local outfits can still have blank thumbnails.
 - Generating a new PNG does not guarantee a native widget requests it immediately.
 

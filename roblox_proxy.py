@@ -218,13 +218,17 @@ class RobloxCapture:
     def _override_currency(self, flow: http.HTTPFlow) -> None:
         # Cosmetic, local-only: rewrites the balance your browser *displays*.
         req, resp = flow.request, flow.response
-        if not (resp and resp.status_code == 200 and req.pretty_host == "economy.roblox.com"
+        if not (req.method == 'GET' and resp and resp.status_code == 200 and req.pretty_host == "economy.roblox.com"
                 and self.CURRENCY_RE.match(req.path.split("?")[0])):
             return
         try:
             data = json.loads(resp.get_text(strict=False) or "{}")
         except json.JSONDecodeError:
             return
+        if not isinstance(data, dict) or type(data.get('robux')) is not int or data['robux'] < 0:
+            return
+        from local_robux_display import validate_amount
+        validate_amount(self.fake_robux)
         old = data.get("robux")
         data["robux"] = self.fake_robux
         resp.text = json.dumps(data)
@@ -505,9 +509,9 @@ async def run(args: argparse.Namespace) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="MITM proxy for capturing Roblox app HTTP(S) traffic")
     ap.add_argument("--mode", choices=["player", "system"], default="player",
-                    help="player: capture only the Roblox player process (Windows needs admin, default); "
+                    help="player: capture only the Roblox player process (needs admin, default); "
                          "system: classic system-wide HTTP proxy (browsers etc.)")
-    ap.add_argument("--process", default="RobloxPlayer" if sys.platform=="darwin" else "RobloxPlayerBeta",
+    ap.add_argument("--process", default="RobloxPlayerBeta",
                     help="process name(s) for player mode, comma-separated "
                          "(e.g. RobloxPlayerBeta,Windows10Universal)")
     ap.add_argument("--decrypt", action="store_true",
@@ -532,7 +536,7 @@ def main() -> None:
         os.system("")  # enable ANSI colors in Windows console
 
     if args.mode == "player":
-        if os.name == "nt" and not ctypes.windll.shell32.IsUserAnAdmin():
+        if os.name != "nt" or not ctypes.windll.shell32.IsUserAnAdmin():
             sys.exit("[!] Player mode needs an elevated (Administrator) terminal on Windows.")
         sysproxy = None
     else:

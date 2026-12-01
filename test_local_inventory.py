@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from local_inventory import LocalInventory
@@ -11,9 +12,11 @@ class LocalInventoryTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'inventory.json'
         self.inventory = LocalInventory(self.path)
+        self.inventory.data['previewBalance']=100
         self.inventory.observe('apis.roblox.com', '/marketplace-items/v1/items/details', {
             'items': [{'id': 123, 'name': 'Test Hat', 'assetType': 8,
-                       'itemType': 'Asset', 'collectibleItemId': 'test-collectible'}]})
+                       'itemType': 'Asset', 'collectibleItemId': 'test-collectible',
+                       'price': 25}]})
         self.inventory.record('/marketplace-sales/v1/item/test-collectible/purchase-item', {'expectedPurchaserId': 42})
 
     def test_purchase_appears_only_for_matching_account_and_category(self):
@@ -49,7 +52,7 @@ class LocalInventoryTests(unittest.TestCase):
 
     def test_new_emote_is_first_and_clothes_are_excluded_from_emote_filter(self):
         self.inventory.observe('apis.roblox.com','/marketplace-items/v1/items/details',{'items':[
-            {'id':456,'name':'New Emote','assetType':61,'collectibleItemId':'new-emote'}]})
+            {'id':456,'name':'New Emote','assetType':61,'collectibleItemId':'new-emote','price':10}]})
         self.inventory.record('/marketplace-sales/v1/item/new-emote/purchase-item',{})
         original={'avatarInventoryItems':[],'nextPageToken':None}
         unfiltered=self.inventory.merge('avatar.roblox.com','/v1/avatar-inventory',original)
@@ -72,6 +75,22 @@ class LocalInventoryTests(unittest.TestCase):
         state = LocalInventory(Path(self.temp.name) / 'empty.json')
         state.record('/marketplace-sales/v1/item/test-collectible/purchase-item', {})
         self.assertEqual(state.data['purchases'], [])
+
+    def test_concurrent_saves_keep_inventory_json_valid(self):
+        barrier=threading.Barrier(8)
+        errors=[]
+        def save_snapshot(index):
+            barrier.wait()
+            self.inventory.data['saveMarker']=index
+            try:self.inventory.save()
+            except OSError as error:errors.append(error)
+        threads=[threading.Thread(target=save_snapshot,args=(index,)) for index in range(8)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join()
+        self.assertEqual(errors,[])
+        restored=LocalInventory(self.path)
+        self.assertIn(restored.data['saveMarker'],range(8))
+        self.assertEqual(list(self.path.parent.glob(f'.{self.path.name}.*.tmp')),[])
 
     def test_customize_uses_captured_avatar_inventory_schema(self):
         original = {'avatarInventoryItems': [], 'nextPageToken': 'preserve-this-token'}

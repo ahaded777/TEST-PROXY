@@ -4,7 +4,6 @@ import ctypes
 import json
 import time
 import struct
-import sys
 from collections import Counter
 from ctypes import wintypes
 from pathlib import Path
@@ -31,8 +30,6 @@ def probe(pid, seconds=55, radius=32768,capture_dir=None):
             samples.setdefault(meta['from_client'],body)
     if not {True,False}<=samples.keys():
         raise ValueError('Waiting for game application traffic in both directions')
-    if sys.platform!='win32':
-        raise RuntimeError('This memory-inspection tool requires Windows. On macOS use normally emitted same-session key logs and offline decoding.')
     kernel=ctypes.WinDLL('kernel32',use_last_error=True)
     kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
     kernel.OpenProcess.restype=wintypes.HANDLE

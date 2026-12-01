@@ -1,12 +1,11 @@
 """Bounded, read-only process/log sampling. Does not claim visual correctness."""
 import argparse
 import json
-import sys
 import time
 from datetime import datetime,timezone
 from pathlib import Path
 import psutil
-from roblox_runtime import find_player,matching_players,project_process
+from roblox_webview_processes import resolve_player_path
 
 ROOT=Path(__file__).resolve().parent
 
@@ -20,10 +19,14 @@ def main():
     if not 0<args.minutes<=60 or not 1<=args.interval<=60:parser.error('Use 0–60 minutes and 1–60 second samples')
     output=ROOT/'diagnostics/proxy-soak-status.json'
     relay_id=int((ROOT/'session-relay.pid').read_text().strip())
-    relay=project_process(relay_id,'session_currency_proxy.py',ROOT)
-    if relay is None:raise ValueError('Relay identity did not match this workspace')
-    players=matching_players(find_player())
-    if len(players)!=1:raise ValueError('Expected one installed test Player')
+    relay=psutil.Process(relay_id)
+    if not any('session_currency_proxy.py' in part for part in relay.cmdline()):raise ValueError('Relay identity did not match')
+    player_path=resolve_player_path()
+    if player_path is None:raise ValueError('Roblox Player was not found. Install it or set XMODZ_ROBLOX_PLAYER.')
+    players=[proc for proc in psutil.process_iter(['name','exe'])
+             if proc.info['name']=='RobloxPlayerBeta.exe' and proc.info['exe'] and
+             Path(proc.info['exe']).resolve()==player_path]
+    if len(players)!=1:raise ValueError('Expected one running process for the selected Roblox Player installation')
     player=players[0];identities={relay.pid:relay.create_time(),player.pid:player.create_time()}
     started=time.monotonic();deadline=started+args.minutes*60
     report={'phase':'running','started_utc':timestamp(),'requested_minutes':args.minutes,
@@ -37,13 +40,13 @@ def main():
             try:
                 row['alive']=process.is_running() and process.create_time()==identities[process.pid]
                 if row['alive']:
-                    row.update(rss_bytes=process.memory_info().rss,handles=process.num_handles() if hasattr(process,'num_handles') else process.num_fds(),threads=process.num_threads())
+                    row.update(rss_bytes=process.memory_info().rss,handles=process.num_handles(),threads=process.num_threads())
             except (psutil.NoSuchProcess,psutil.AccessDenied):pass
             processes.append(row)
         log=(ROOT/'session-relay.stdout.log').read_text(errors='replace')
         sample={'checked_utc':timestamp(),'elapsed_seconds':round(time.monotonic()-started,2),
             'processes':processes,'relay_errors':log.count('[RELAY ERROR]'),
-            'upstream_timeouts':sum('[CONNECT ERROR]' in line and any(text in line.lower() for text in ('winerror 121','timed out','timeout')) for line in log.splitlines()),
+            'upstream_timeouts':sum('[CONNECT ERROR]' in line and 'WinError 121' in line for line in log.splitlines()),
             'capture_errors':log.count('[GAME CAPTURE ERROR]')}
         report['samples'].append(sample)
         if not all(row['alive'] for row in processes):report['phase']='process_stopped'

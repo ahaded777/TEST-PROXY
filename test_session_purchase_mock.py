@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from hpack import Decoder, Encoder
 
-from session_currency_proxy import HTTP2, RecordDirection, Relay, expand, frame, mock_payload
+from session_currency_proxy import HTTP2, RecordDirection, Relay, expand, frame, mock_payload, local_purchase_response
 from local_inventory import LocalInventory
 
 
@@ -46,7 +46,8 @@ class PurchaseMockTests(unittest.TestCase):
     def test_bulk_cart_is_blocked_before_network_and_returns_per_item_results(self):
         inventory=LocalInventory(Path(self.temp.name)/'inventory.json')
         inventory.data['activeUserId']=42
-        inventory.data['metadata']={'cart-hat':{'id':123,'name':'Hat','assetTypeId':8,'itemType':'Asset'}}
+        inventory.data['previewBalance']=100
+        inventory.data['metadata']={'cart-hat':{'id':123,'name':'Hat','assetTypeId':8,'itemType':'Asset','price':25}}
         self.session.inventory=inventory
         fields={'fulfillmentGroups':[{'lineItems':[{'assetId':123}]}]}
         upstream=self.http.feed(self.request(1,'POST','/cloud/v2/avatar-marketplace-orders',
@@ -59,6 +60,23 @@ class PurchaseMockTests(unittest.TestCase):
         payload=b''.join(payload for kind,flags,stream,payload in frames(result) if kind==0)
         self.assertEqual(json.loads(payload)['fulfillmentGroups'][0]['lineItems'][0]['status'],'SUCCEEDED')
         self.assertEqual(len(inventory.data['purchases']),1)
+
+    def test_local_save_error_returns_clear_failure_and_rolls_back_preview(self):
+        inventory=LocalInventory(Path(self.temp.name)/'inventory.json')
+        inventory.data['activeUserId']=42
+        inventory.data['previewBalance']=100
+        inventory.data['metadata']={'collar':{'id':77,'name':'White Fur Collar','assetTypeId':43,
+            'itemType':'Asset','price':25}}
+        session=SimpleNamespace(inventory=inventory,output=Path(self.temp.name))
+        before=json.dumps(inventory.data,sort_keys=True)
+        with patch.object(inventory,'save',side_effect=PermissionError('file locked')):
+            status,result=local_purchase_response(session,
+                '/marketplace-sales/v1/item/collar/purchase-item',
+                b'{"expectedPurchaserId":42}')
+        self.assertEqual(status,503)
+        self.assertEqual(result['reason'],'LocalSaveFailed')
+        self.assertIn('No Roblox purchase was sent',result['errorMessage'])
+        self.assertEqual(json.dumps(inventory.data,sort_keys=True),before)
 
     def test_purchase_is_replaced_before_network_and_next_stream_hpack_is_valid(self):
         request = self.request(1, "POST", "/marketplace-sales/v1/item/test/purchase-item",
@@ -165,7 +183,7 @@ class PurchaseMockTests(unittest.TestCase):
         directory.mkdir()
         (directory / 'look-123.json').write_text(json.dumps({'look': {'items': [
             {'id': 11, 'itemType': 'Asset'}, {'id': 22, 'itemType': 'Bundle'}]}}))
-        with patch('session_currency_proxy.__file__', str(Path(self.temp.name) / 'proxy.py')):
+        with patch('session_currency_proxy.diagnostics_root', return_value=directory):
             result = mock_payload('/look-api/v2/looks/123/purchase')
         self.assertEqual(result['lookId'], '123')
         self.assertEqual([item['itemId'] for item in result['purchaseResults']], [11, 22])

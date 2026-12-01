@@ -1,4 +1,4 @@
-"""Save selected avatar models from genuine, authorized asset responses."""
+"""Passively save two requested avatar models from genuine client responses."""
 import hashlib
 import json
 import re
@@ -10,9 +10,10 @@ import importlib
 import sys
 import time
 from pathlib import Path
+from xmodz_paths import diagnostics_root
 
 TARGETS={70628516537542,108400620530298}
-ROOT=Path(__file__).resolve().parent/'diagnostics/avatar-models'
+ROOT=diagnostics_root()/'avatar-models'
 SEEN=set()
 ALIASES={}
 LOADED_MTIME=Path(__file__).stat().st_mtime_ns
@@ -24,8 +25,6 @@ CURRENT_TARGETS=set()
 RENDER_TARGETS=set()
 RETRY_AFTER={}
 AUTH_CONTEXT=None
-RESOLVED_LOCATIONS={}
-NEED_RESOURCE_LOCATIONS=False
 
 
 class SameOriginOnly(urllib.request.HTTPRedirectHandler):
@@ -54,7 +53,6 @@ def capture_request(session,path,headers):
                                      if k.lower() in ('authorization','cookie'))).encode()).digest()
     if context!=AUTH_CONTEXT:
         AUTH_CONTEXT=context;RETRY_AFTER.clear()
-        RESOLVED_LOCATIONS.clear()
     LAST_SESSION=session
     LAST_HEADERS=list(selected.items())
     if not WATCH_STARTED:
@@ -110,34 +108,27 @@ def refresh_targets():
         avatar=state['localAvatars'][str(state['activeUserId'])]
         CURRENT_TARGETS={int(item['id']) for item in avatar['assets']
                         if item.get('assetType',{}).get('id') not in (48,49,50,51,52,53,54,55,61,78)}
-        # Compare the active account's real and selected clothing/hair models.
-        # These reads use the same normal authorization as selected models.
-        baseline=state.get('avatarBaselines',{}).get(str(state['activeUserId']),{}).get('avatarModel',{})
-        CURRENT_TARGETS.update(int(item['id']) for item in baseline.get('assets',[])
-                              if item.get('assetType',{}).get('id') in (11,12,41))
         TARGETS.update(CURRENT_TARGETS)
-        # Read dependencies of selected head/accessory and clothing models. These
+        # Read only dependencies of the selected head/head accessories. These
         # are rendering inputs, not new account or entitlement requests.
         render=set()
         from read_avatar_model import read_model
         for item in avatar['assets']:
-            if item.get('assetType',{}).get('id') not in (17,79,8,41,42,57,58,11,12):continue
+            if item.get('assetType',{}).get('id') not in (17,79,8,41,42,57,58):continue
             model=ROOT/f'{item["id"]}.rbxm'
             if not model.exists():continue
             try:instances=read_model(model)
             except (ValueError,EOFError,KeyError,IndexError):continue
             for instance in instances:
                 for key,value in instance['properties'].items():
-                    if key not in ('MeshId','MeshContent','TextureID','TextureId','TextureContent','ColorMap','ColorMapContent',
-                                   'ShirtTemplate','ShirtTemplateContent','PantsTemplate','PantsTemplateContent'):continue
+                    if key not in ('MeshId','MeshContent','TextureID','TextureId','TextureContent','ColorMap','ColorMapContent'):continue
                     if not isinstance(value,str):continue
                     match=re.search(r'(?:rbxassetid://|[?&]id=)(\d+)',value)
                     if match:render.add(int(match[1]))
         RENDER_TARGETS=render
         TARGETS.update(render)
         render_root=ROOT.parent/'headshot-render/resources'
-        CURRENT_TARGETS.update(asset for asset in render if not (render_root/f'{asset}.bin').exists()
-                               or NEED_RESOURCE_LOCATIONS and asset not in RESOLVED_LOCATIONS)
+        CURRENT_TARGETS.update(asset for asset in render if not (render_root/f'{asset}.bin').exists())
         for item in avatar['assets']:
             if item.get('currentVersionId'):
                 ALIASES[int(item['currentVersionId'])]=int(item['id'])
@@ -148,12 +139,7 @@ def refresh_targets():
 def target_id(host,path):
     if host not in ('assetdelivery.roblox.com','assetgame.roblox.com'):
         return None
-    parsed=urllib.parse.urlsplit(path)
-    query=urllib.parse.parse_qs(parsed.query)
-    values=[value for field in ('id','assetId','assetVersionId') for value in query.get(field,[])]
-    values+=re.findall(r'/(?:assetid|assetversionid)/(\d+)(?:/|$)',parsed.path,re.IGNORECASE)
-    for value in values:
-        if not value.isascii() or not value.isdigit() or len(value)>20:continue
+    for value in re.findall(r'\d{8,}',path):
         if int(value) in TARGETS: return int(value)
         if int(value) in ALIASES: return ALIASES[int(value)]
     return None
@@ -162,8 +148,7 @@ def target_id(host,path):
 def capture(session,path,status,headers,body,request_body=b''):
     if not getattr(session,'capture_avatar_assets',False): return
     if Path(__file__).stat().st_mtime_ns!=LOADED_MTIME:
-        live={name:globals()[name] for name in ('LAST_SESSION','LAST_HEADERS','WATCH_STARTED','AUTH_CONTEXT',
-                                                'RESOLVED_LOCATIONS','NEED_RESOURCE_LOCATIONS')}
+        live={name:globals()[name] for name in ('LAST_SESSION','LAST_HEADERS','WATCH_STARTED','AUTH_CONTEXT')}
         module=importlib.reload(sys.modules[__name__])
         for name,value in live.items():setattr(module,name,value)
         return module.capture(session,path,status,headers,body,request_body)
@@ -247,12 +232,12 @@ def capture(session,path,status,headers,body,request_body=b''):
         try:
             metadata=json.loads(plain)
             locations=metadata.get('locations',[])
-            location=metadata.get('location') or (locations[0].get('location') if locations else None)
+            location=locations[0].get('location') if locations else None
         except (ValueError,AttributeError,IndexError):
             location=None
     else:
         location=headers.get('location') if str(status) in ('301','302','303','307','308') else None
-    if not isinstance(location,str) or not location:return
+    if not location or asset in SEEN: return
     parsed=urllib.parse.urlsplit(location)
     if asset in RENDER_TARGETS:
         (ROOT.parent/'headshot-render').mkdir(parents=True,exist_ok=True)
@@ -260,8 +245,6 @@ def capture(session,path,status,headers,body,request_body=b''):
             'asset_id':asset,'status':str(status),'scheme':parsed.scheme,'hostname':parsed.hostname,
             'accepted_cdn':parsed.scheme=='https' and (parsed.hostname or '').endswith('.rbxcdn.com')},indent=2))
     if parsed.scheme!='https' or not (parsed.hostname or '').endswith('.rbxcdn.com'): return
-    RESOLVED_LOCATIONS[asset]=location
-    if asset in SEEN:return
     SEEN.add(asset)
     def download():
         try:

@@ -51,12 +51,12 @@ The project redacts some headers in some paths, but that is not a privacy guaran
 
 ### Important dependency exception
 
-Some decoder **source** dependencies currently live under the otherwise-private `diagnostics` tree:
+Some decoder **source** dependencies are separate research sources and are not installed by pip. On this workstation they live under the separate `New folder` directory within the workspace:
 
-- `diagnostics/udp-research/modern-decoder/src/`
-- `diagnostics/udp-research/decoder/python/`
+- `New folder/udp-research/modern-decoder/src/`
+- `New folder/udp-research/decoder/python/`
 
-Inventory that source separately. Restore the expected relative source paths on the recipient machine, or deliberately refactor imports as a separate development change. Do not solve the import problem by copying all of `diagnostics`.
+Inventory that source separately. The test wrapper accepts their parent directory with `-DecoderRoot` or `XMODZ_DECODER_ROOT`. Do not solve the import problem by copying all of `diagnostics`.
 
 Preserve upstream attribution and licenses. The checked `decoder` tree has a LICENSE file; a corresponding license file was not observed at the root of the checked `modern-decoder` tree. Verify redistribution rights before including third-party source. Do not include either tree's private session keys, `.git` metadata, captures, or local test inputs just because they sit next to source.
 
@@ -81,7 +81,7 @@ Do not copy personal badge/theme/account defaults indiscriminately. Cosmetic mem
 ## Before your friend runs it
 
 1. Confirm Python and dependencies, including the local decoder source imports.
-2. Update all hardcoded installed-player paths.
+2. Set `XMODZ_ROBLOX_PLAYER` when multiple installs exist; operational launchers otherwise discover Roblox/Fishstrap versions automatically. Binary-research utilities may still require local path adaptation.
 3. Begin with real observation, not unverified purchase or in-game mutation tests.
 4. Keep local-only tests separate from accepted owned-item server saves.
 5. Verify stop/normal-launch behavior on that PC.

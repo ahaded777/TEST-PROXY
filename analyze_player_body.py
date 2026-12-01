@@ -3,12 +3,11 @@ import hashlib
 import json
 from collections import Counter
 from pathlib import Path
-import sys
-from roblox_runtime import installed_binaries,resource_directory
+import pefile
 from read_avatar_model import read_model
 
 ROOT=Path(__file__).resolve().parent
-INSTALL=resource_directory()
+INSTALL=Path(r'C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa')
 terms=['HumanoidDescription','BodyPartDescription','ApplyDescriptionAsync',
     'Humanoid::ApplyDescription() can only be called by the backend server',
     'Humanoid::ApplyDescription() on a server-created Humanoid can only be called on the server',
@@ -17,15 +16,12 @@ terms=['HumanoidDescription','BodyPartDescription','ApplyDescriptionAsync',
 report={'method':'static files, recorded JSON schemas and authenticated capture comparison',
     'executable_modified':False,'process_memory_written':False,'traffic_modified':False,
     'binaries':[],'local_models':[],'captures':[],'response_shapes':{}}
-for path in installed_binaries():
-    name=path.name;data=path.read_bytes();pe=None
-    if sys.platform=='win32':
-        import pefile
-        pe=pefile.PE(data=data,fast_load=True)
+for name in ('RobloxPlayerBeta.exe','RobloxPlayerBeta.dll'):
+    path=INSTALL/name;data=path.read_bytes();pe=pefile.PE(data=data,fast_load=True)
     literals=[]
     for term in terms:
         pos=data.find(term.encode())
-        if pos>=0:literals.append({'literal':term,'file_offset':hex(pos),'rva':hex(pe.get_rva_from_offset(pos)) if pe else None,
+        if pos>=0:literals.append({'literal':term,'file_offset':hex(pos),'rva':hex(pe.get_rva_from_offset(pos)),
             'occurrences':data.count(term.encode())})
     report['binaries'].append({'name':name,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),
         'literals':literals,'literal_presence_does_not_prove_execution':True})
@@ -62,7 +58,7 @@ for name in ('avatar-equip-request-sample.json','outfit-create-payload.json','av
 uid=str(inventory.get('activeUserId'))
 report['response_shapes']['current_real_account_http_baseline_available']=uid in inventory.get('avatarBaselines',{})
 report['limitations']=[
-    'Binary literals establish string presence, not recovered function behavior.',
+    'PE literal references establish engine features, not recovered function behavior.',
     'Prior loaded .text inspection read zero bytes; no runtime disassembly was obtained.',
     'Captures are partial candidate decoding, not a complete implementation of replication.',
     'Reading body data is distinct from serializing and applying a replacement.',

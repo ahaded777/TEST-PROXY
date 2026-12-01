@@ -11,10 +11,11 @@ import numpy as np
 from PIL import Image
 from read_avatar_model import read_model
 import avatar_model
+from xmodz_paths import diagnostics_root
 
-ROOT=Path(__file__).resolve().parent/'diagnostics'
-KINDS={17,79,8,41,42,57,58}
-RENDERER_VERSION=3
+ROOT=diagnostics_root()
+KINDS={17,79,8,41,42,43,57,58}
+RENDERER_VERSION=4
 _wake=threading.Event()
 _worker_lock=threading.Lock()
 _worker=None
@@ -206,7 +207,10 @@ def scene(model):
         vertices=vertices*np.array(prop.get('Scale',[1,1,1]))+np.array(prop.get('Offset',[0,0,0]))
         if kind not in (17,79):
             attachment=next((i['properties'] for i in instances if i['class']=='Attachment'),None)
-            if not attachment or attachment['Name'] not in anchors:raise ValueError('Head accessory attachment not available')
+            if not attachment or attachment['Name'] not in anchors:
+                if kind==43:
+                    continue
+                raise ValueError('Head accessory attachment not available')
             cf=attachment['CFrame'];rotation=np.array(cf['rotation']).reshape(3,3).T
             head_position,head_rotation=anchors[attachment['Name']]
             vertices=((vertices-np.array(cf['position']))@rotation.T)@head_rotation.T+head_position

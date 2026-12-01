@@ -14,9 +14,10 @@ class PurchaseEquipmentCoverageTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.inventory=LocalInventory(Path(self.temp.name)/'inventory.json')
         self.inventory.data['activeUserId']=42
+        self.inventory.data['previewBalance']=1000
         self.inventory.data['metadata']={
-            'hat':{'id':10,'name':'Hat','assetTypeId':8,'itemType':'Asset','productId':100},
-            'bundle':{'id':20,'name':'Bundle','itemType':'Bundle','bundleType':1,'items':[
+            'hat':{'id':10,'name':'Hat','assetTypeId':8,'itemType':'Asset','productId':100,'price':25},
+            'bundle':{'id':20,'name':'Bundle','itemType':'Bundle','bundleType':1,'price':25,'items':[
                 {'id':30,'name':'Hair','type':'Asset','assetTypeId':41},
                 {'id':31,'name':'Outfit','type':'UserOutfit'}]}}
 
@@ -45,7 +46,7 @@ class PurchaseEquipmentCoverageTests(unittest.TestCase):
         path='/v1/bundles/25/details'
         self.assertTrue(self.inventory.interested('catalog.roblox.com',path))
         self.inventory.observe('catalog.roblox.com',path,{'id':25,'name':'Body bundle',
-            'bundleType':'BodyParts',
+            'bundleType':'BodyParts','price':25,
             'items':[{'id':35,'name':'Head','type':'Asset','assetTypeId':17}]})
         self.inventory.record('/v1/bundles/25/purchase',{})
         self.assertIn('local-bundle-25',{p['collectibleItemId'] for p in self.inventory.data['purchases']})
@@ -58,7 +59,7 @@ class PurchaseEquipmentCoverageTests(unittest.TestCase):
             {'id':10,'itemType':'Asset','collectibleItemId':'hat'},
             {'id':20,'itemType':'Bundle','collectibleItemId':'bundle'}]}}))
         route='/look-api/v2/looks/123/purchase'
-        with patch('session_currency_proxy.__file__',str(root/'proxy.py')):
+        with patch('session_currency_proxy.diagnostics_root',return_value=root/'diagnostics'):
             result=mock_payload(route,{})
             self.assertEqual(result['purchaseLookStatus'],'Success')
             self.assertEqual(result['assetPurchaseStatus'],{'10':'Success'})

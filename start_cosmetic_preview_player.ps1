@@ -4,7 +4,9 @@ $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run this script in a normal PowerShell window, without Run as administrator. Elevated WebView2 hosts ignore the required environment flags.'
 }
-$versionDir = 'C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa'
+. (Join-Path $PSScriptRoot 'resolve_roblox_player.ps1')
+$playerPath = Resolve-XmodzRobloxPlayer
+$env:XMODZ_ROBLOX_PLAYER = $playerPath
 $existingPlayer = Get-Process -Name RobloxPlayerBeta -ErrorAction SilentlyContinue
 if ($existingPlayer) {
     throw 'Close the current Roblox window before running this launcher.'
@@ -17,9 +19,9 @@ if (-not $relayProcess -or $relayProcess.Name -notmatch '^python.*\.exe$' -or
     ($relayProcess.CommandLine -and $relayProcess.CommandLine -notmatch 'session_currency_proxy\.py')) {
     throw 'The expected local preview relay is not running.'
 }
-& (Join-Path $PSScriptRoot 'launch_keylog_test.ps1')
+& (Join-Path $PSScriptRoot 'launch_keylog_test.ps1') -PlayerPath $playerPath
 $player = Get-Process -Name RobloxPlayerBeta -ErrorAction Stop |
-    Where-Object { $_.Path -eq (Join-Path $versionDir 'RobloxPlayerBeta.exe') } |
+    Where-Object { $_.Path -eq $playerPath } |
     Select-Object -First 1
 if (-not $player) { throw 'The expected Roblox player did not start.' }
 $pythonExe = (python -c 'import sys; print(sys.executable)').Trim()

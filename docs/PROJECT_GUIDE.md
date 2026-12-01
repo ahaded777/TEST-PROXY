@@ -1,16 +1,10 @@
 # XMODZ local Roblox proxy: complete project guide
 
-Documentation snapshot: **30 November 2026**. This standalone file explains the current development project, its setup, architecture, configuration, tested behavior, and remaining limitations. You can send this file alone to a friend; it contains no captured account data or session secrets.
+Documentation snapshot: **1 December 2026**. This standalone file explains the current development project, its setup, architecture, configuration, tested behavior, and remaining limitations. You can send this file alone to a friend; it contains no captured account data or session secrets.
 
-The main relay is `session_currency_proxy.py`; the older `roblox_proxy.py` is a different implementation. Local simulation does not grant real Robux, ownership, subscriptions, or server-side equipment. Complete in-game body replacement and seamless first-visible spawning remain incomplete.
+The main relay is `session_currency_proxy.py`; the older `roblox_proxy.py` is a different implementation. A development-stage desktop application is available through `start_xmodz.ps1`; its simulation does not grant real Robux, ownership, subscriptions, or server-side equipment. Complete in-game body replacement and seamless first-visible spawning remain incomplete.
 
-The historical Windows automated run passed **167 tests**. A separate supported Studio NPC matrix passed **34/34 cases**. Neither proves live proxy body rendering or clean-install compatibility. See the body-stage update at the end for the new workflow and its limits.
-
-## macOS port update
-
-The current macOS workflow uses Python 3.12 and `requirements-mac.txt`. Run `./setup_mac.sh`, then `./start_currency_edit.sh --check`. To inspect a launch configuration without changing processes, use `./start_currency_edit.sh --observe-avatar --capture-game-udp --dry-run`. Remove `--dry-run` to start observation and restart the selected installed Player. `./stop_currency_edit.sh` stops this workspace's relay and watcher with bounded waits; reopen Player normally afterward.
-
-The Mac regression run completed with **183 tests, OK, 18 skipped** for unavailable recorded fixtures. The HTTP launcher, direct/wrapped QUIC capture, portable watcher, symlinked state paths, and native Mach-O static inspection have local verification. The installed ARM64 binary, body resources, and headshot UI resources were inspected read-only. Live Mac game appearance, respawns, and first-visible rendering remain unverified. Game preparation needs matching normally emitted session keys; Windows process-memory acquisition was not ported. Body transmission remains offline. The original Windows instructions and Studio evidence below are historical and do not establish Mac runtime compatibility.
+The latest local automated run passed **195 tests with 21 capture-dependent skips** (0 failures, 0 errors; decoder source paths resolved by `run_tests.ps1`). A separate supported Studio NPC matrix passed **34/34 cases**. Neither proves live proxy body rendering or clean-install compatibility. See the body-stage update at the end for the new workflow and its limits.
 
 ## Contents
 
@@ -47,8 +41,8 @@ Versions present when the local regression suite passed:
 mitmproxy 11.1.3             mitmproxy-windows 0.11.5
 cryptography 44.0.3         h11 0.14.0
 hpack 4.1.0                aioquic 1.2.0
-zstandard 0.23.0           numpy 2.3.5
-Pillow 12.0.0              DracoPy 2.2.0
+zstandard 0.23.0           numpy 2.5.5
+Pillow 13.0.0              DracoPy 2.2.0
 psutil 7.0.0
 ```
 
@@ -66,33 +60,26 @@ python -m pip install aioquic==1.2.0 zstandard==0.23.0 psutil==7.0.0
 
 Replace the example folder with the actual location. Activation is subject to the PC's existing PowerShell policy; do not change security policy just to copy these commands. The launch scripts resolve `python` from the current environment.
 
-### Paths that must be adapted
+### Roblox Player discovery
 
-Several launchers hardcode this workstation's player directory:
+Operational launchers use `resolve_roblox_player.ps1` to search Roblox and Fishstrap `Versions` directories and choose the most recently modified `RobloxPlayerBeta.exe`. The WebView process scope and soak monitor use the equivalent resolver in `roblox_webview_processes.py`.
 
-```text
-C:\Users\User\AppData\Local\Fishstrap\Versions\version-2c6fd5e09aaf4cfa
+If multiple Player installations exist, select one explicitly before launching XMODZ:
+
+```powershell
+$env:XMODZ_ROBLOX_PLAYER = 'C:\Path\To\RobloxPlayerBeta.exe'
 ```
 
-Inspect `$versionDir` in:
+The variable can also point to that version's folder. The launchers validate the selected executable. Discovery does not guarantee compatibility with a future Roblox update.
 
-- `start_currency_edit.ps1`
-- `launch_keylog_test.ps1`
-- `start_purchase_capture.ps1`
-- `start_cosmetic_preview_player.ps1`
-
-Also review the version-specific `PLAYER` constant in `roblox_webview_processes.py` if using the embedded-browser preview. It must identify the intended installed Player before its WebView descendants can be selected.
-
-On another PC, use that PC's actual installed `RobloxPlayerBeta.exe` directory. A Roblox update can change the directory and protocol behavior. No automatic version compatibility guarantee exists.
-
-Two research source trees are expected at these relative locations:
+Two research source trees are used by decoder-dependent tests and tools. On this workstation they are at:
 
 ```text
-diagnostics/udp-research/modern-decoder/src/
-diagnostics/udp-research/decoder/python/
+New folder/udp-research/modern-decoder/src/
+New folder/udp-research/decoder/python/
 ```
 
-The first provides imports such as `core.state` and `packets.value_decoder`; the second provides `rbxraknet`. They are not replaced by installing the two root requirements files. Preserve source provenance and license obligations; do not copy their private session-key files or entire working directories. See [SHARING.md](#sharing-this-project-with-a-friend).
+The first provides imports such as `core.state` and `packets.value_decoder`; the second provides `rbxraknet`. Installing `requirements-windows.txt` does not provide these separate source trees. Run `.\run_tests.ps1`; use `-DecoderRoot` or `XMODZ_DECODER_ROOT` if they are stored elsewhere. Preserve source provenance and license obligations; do not copy their private session-key files or entire working directories. See [SHARING.md](#sharing-this-project-with-a-friend).
 
 ### Choose a mode deliberately
 
@@ -582,12 +569,12 @@ The project redacts some headers in some paths, but that is not a privacy guaran
 
 #### Important dependency exception
 
-Some decoder **source** dependencies currently live under the otherwise-private `diagnostics` tree:
+Some decoder **source** dependencies are separate research sources and are not installed by pip:
 
-- `diagnostics/udp-research/modern-decoder/src/`
-- `diagnostics/udp-research/decoder/python/`
+- `modern-decoder/src/`
+- `decoder/python/`
 
-Inventory that source separately. Restore the expected relative source paths on the recipient machine, or deliberately refactor imports as a separate development change. Do not solve the import problem by copying all of `diagnostics`.
+Inventory that source separately. `run_tests.ps1` detects this workstation's `New folder/udp-research` location, or accepts a root path through `-DecoderRoot` / `XMODZ_DECODER_ROOT`. Do not solve the import problem by copying all of `diagnostics`.
 
 Preserve upstream attribution and licenses. The checked `decoder` tree has a LICENSE file; a corresponding license file was not observed at the root of the checked `modern-decoder` tree. Verify redistribution rights before including third-party source. Do not include either tree's private session keys, `.git` metadata, captures, or local test inputs just because they sit next to source.
 
@@ -612,7 +599,7 @@ Do not copy personal badge/theme/account defaults indiscriminately. Cosmetic mem
 ### Before your friend runs it
 
 1. Confirm Python and dependencies, including the local decoder source imports.
-2. Update all hardcoded installed-player paths.
+2. Dynamic Roblox Player discovery was added to operational launchers; remaining binary-research utilities retain optional workstation-specific paths.
 3. Begin with real observation, not unverified purchase or in-game mutation tests.
 4. Keep local-only tests separate from accepted owned-item server saves.
 5. Verify stop/normal-launch behavior on that PC.
@@ -646,10 +633,10 @@ Never share account passwords, cookies, private keys, or captured session secret
 
 ### Latest local automated verification
 
-On the documentation snapshot date, the command below completed with **167 tests passing in 14.654 seconds** on the existing development workstation:
+At the 30 November body-stage snapshot, the command below completed with **167 tests passing in 14.654 seconds** on the existing development workstation. The current 1 December suite result is summarized above:
 
 ```powershell
-python -m unittest discover -p 'test_*.py'
+.\run_tests.ps1
 ```
 
 Local output is stored in `diagnostics/body-integration-tests.stdout.log` and `diagnostics/body-integration-tests.stderr.log`. PowerShell 5.1 can wrap unittest's stderr progress output as `NativeCommandError`; inspect the Python exit code and final unittest result. Do not equate that wrapper by itself with a failed test.
@@ -723,7 +710,7 @@ The supported desktop helper is working again. Actual Studio NPC tests and a sid
 - Resolve headshot widget refresh and unsupported rendering inputs without claiming official-renderer parity.
 - Verify layered clothing and animation combinations across supported rigs and experiences.
 - Separate distributable decoder source and sanitized fixtures from private diagnostics.
-- Replace hardcoded machine paths, create a complete dependency/environment manifest, and verify a clean installation.
+- Remove or parameterize workstation paths in exploratory utilities; verify a clean installation and package build.
 - Improve shutdown orchestration without stopping unrelated applications or changing their networking.
 
 The documentation records the current implementation and its limits. It does not mark the broader compatibility/stability project complete.
@@ -742,7 +729,7 @@ Checks cover hierarchy, selected description, colors/scales, attachments, mesh/t
 
 The native and preview Korblox legs were visually inspected together. Maximum measured native/preview size difference was about 1.23e-7 studs; maximum primary-attachment difference was about 2.90e-6 studs, with zero rotation difference. Mesh and texture identities matched. This is not a full pixel or clothing-deformation comparison.
 
-The Python suite passes 167 tests, retaining the original five body tests. Additional regressions cover body-slot conflicts, all five limb/torso candidate types, R6 texture/slot data, rollback safeguards, account isolation, offline arming rejection, Studio fixture projection, and chunked log collection. Private evidence is under diagnostics/studio-body-tests and must not be shared by default.
+At the 30 November body-stage snapshot, the Python suite passed 167 tests, retaining the original five body tests. Additional regressions cover body-slot conflicts, all five limb/torso candidate types, R6 texture/slot data, rollback safeguards, account isolation, offline arming rejection, Studio fixture projection, and chunked log collection. Private evidence is under diagnostics/studio-body-tests and must not be shared by default.
 
 Native Studio success does not establish acceptance of proxy body/property records, arbitrary game respawns, game switching, complete headshot/profile/editor visual parity, or seamless first-visible spawning. Live experimental body changes remain blocked because the current user instruction requires explicit approval for that next stage. The broader compatibility work remains incomplete.
 

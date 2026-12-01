@@ -1,8 +1,6 @@
 # XMODZ local Roblox proxy
 
-This is a macOS/Windows development project for observing selected traffic from a local Roblox Player, maintaining account-scoped avatar preview state, and experimenting with local appearance rendering. It is a collection of scripts, not a finished portable application.
-
-**On macOS, start with [MACOS.md](docs/MACOS.md).** It covers setup, launch/check/stop commands, the portable watcher and capture path, native Mach-O inspection, and remaining Windows-specific research tools. `./start_currency_edit.sh --check` checks prerequisites without starting anything.
+This is a Windows development project for observing selected traffic from a local Roblox Player, maintaining account-scoped avatar preview state, and experimenting with local appearance rendering. It is a collection of scripts, not a finished portable application.
 
 The main relay is `session_currency_proxy.py`. The older `roblox_proxy.py` uses a different interception design; do not treat their commands or certificate requirements as interchangeable.
 
@@ -20,24 +18,22 @@ The main relay is `session_currency_proxy.py`. The older `roblox_proxy.py` uses 
 6. [Sharing with a friend](docs/SHARING.md): what to send, what to keep private, and portability gaps.
 7. [Development and testing](docs/DEVELOPMENT.md): source map, verification, and remaining work.
 8. [Body preview integration](docs/BODY_PREVIEW_WORKFLOW.md): Korblox, R6/R15 candidates, supported Studio results, and the live-testing approval boundary.
+9. [Desktop user guide](docs/USER_GUIDE.md): local UI features and simulation boundaries.
+10. [Feature compatibility](docs/COMPATIBILITY.md): actual evidence and limitations by feature.
+11. [Release notes](docs/RELEASE_NOTES.md): current development snapshot.
 
 ## Current status
 
-**Automatic outfit updates now work locally in normal Roblox Player in the owned game.** Version 40 is published, and three later selection changes were visibly verified in the same Stage 17 session without rejoining or republishing. The original selected winged outfit is restored. See [automatic outfit sync](docs/OUTFIT_SYNC.md) and [owned-game appearance](docs/OWNED_GAME_APPEARANCE.md). Arbitrary-game proxy rendering remains unresolved.
+Documentation snapshot: **1 December 2026**. The latest workspace unittest run discovered 195 tests: 0 failures, 0 errors, and 21 skipped in 8.591 seconds through `run_tests.ps1`, which resolved the local decoder source paths. The separate supported Studio NPC matrix passed 34/34 cases. These are distinct from live proxy body rendering, which remains disabled and unverified. See the [feature compatibility matrix](docs/COMPATIBILITY.md) and [body workflow report](docs/BODY_PREVIEW_WORKFLOW.md) for coverage and limitations.
 
-Documentation snapshot: **1 December 2026**. The latest Mac regression suite completed with **273 tests, OK, 18 skipped** for unavailable fixtures. Native fixtures cover lifecycle, animation, toggling, incomplete replication, and outfit changes; live Player screenshots separately verify three automatic changes. Live toggle and respawn checks remain unverified. See the [appearance investigation](docs/APPEARANCE_INVESTIGATION.md) for the distinction between creator-installed rendering and the unresolved game-connection proxy path.
-
-Start `./start_currency_edit.sh --simulate-inventory --simulate-purchases` and keep it running for automatic updates in the owned experience. The enabled watcher uploads supported selected outfits through a background Studio helper; no manual Studio changes or publication are needed per outfit. Allow time for upload, server polling, and asset loading. Studio must remain installed and signed in.
+The workspace now includes a first local desktop application (`xmodz_desktop.py`) and launcher (`start_xmodz.ps1`). It provides local profile views, cached catalog browsing, purchase simulation, avatar model edits, an optional cached local headshot preview, model-only JSON import/export, local outfits, emote slots, a guarded Roblox Studio NPC preview export, settings, and filtered diagnostics. It is a development-stage application: animation playback, complete avatar rendering, clean-machine packaging, and live appearance compatibility are not complete.
 
 | Area | Current evidence |
 | --- | --- |
 | Editor/profile avatar response consistency | Tests preserve selected asset IDs, rig, scales, and RGB colors across supported response shapes. |
 | Local outfits and inventory | Account-scoped snapshots, category filtering, bundle/Look expansion, and HTTP mock handling have regression coverage. |
-| macOS native launch and capture | Player stays open through the UDP relay and joins a game; a genuine `rbx-rtcio` handshake was captured. Game application keys were absent, so the packet-based appearance path remains blocked. A separate HTTP resource preview visibly changed the selected classic shirt; full outfits remain incomplete. |
 | In-game accessories and emotes | Selected examples were observed in collaborative tests; the receive-side implementation remains experimental. |
-| Mac classic clothing resource preview | Selected scorpion shirt visibly verified in one native game session. Shared image substitution does not create accessories or replace body/head instances. |
-| Creator-installed local outfits | Version 40 visibly updates compatible selected R15 looks for the owner in the owned game. Actual accessories and render nodes are checked before replacement. Other catalog/rig combinations are not all verified. |
-| Universal bodies and dynamic heads in games | Complete arbitrary-game proxy replacement is not implemented. Creator-installed success does not establish universal support. |
+| Complete bodies and dynamic heads in games | Complete local replacement is not implemented. Accessory success does not establish body support. |
 | Body preview development | Offline R15 rigid/R6 CharacterMesh candidates integrated; supported Studio Korblox comparison and native R6/R15 cases passed. No experimental body packets sent to Player. |
 | Local headshots | A limited neutral head/accessory renderer exists; it is not Roblox's complete official renderer. |
 | Seamless first visible spawn | Not implemented or measured as achieved. |
@@ -47,5 +43,13 @@ This documentation is a design/setup snapshot, not a live runtime status page. A
 
 ## Important before sharing
 
-Read [SHARING.md](docs/SHARING.md) before copying this folder. `diagnostics`, `captures`, and `decoded_responses` can contain private traffic, account data, and session keys. Some required decoder source code is also stored under `diagnostics`, so simply deleting or including that whole directory is not a correct packaging strategy.
+Read [SHARING.md](docs/SHARING.md) before copying this folder. `diagnostics`, `captures`, and `decoded_responses` can contain private traffic, account data, and session keys. Decoder sources are separate research dependencies and need their own provenance and license review; do not package them blindly.
+
+## Custom Robux Display
+
+The desktop app now has a dedicated **Custom Robux Display** page with Enable, amount, Apply, Reset, and response status controls. See [usage and integration boundaries](docs/CUSTOM_ROBUX_DISPLAY.md). This edits only supported local read-only balance responses; it does not grant real Robux.
+
+## Local item purchases
+
+Marketplace now opens an XMODZ item viewer with a blue price button, thumbnail confirmation, Buy Now/Cancel, progress, persistent local transaction, and Equip Now. See [the local purchase workflow](docs/LOCAL_PURCHASE_WORKFLOW.md). This interface is independent of the official Roblox purchase button and never submits a real purchase or Roblox ownership confirmation.
 
