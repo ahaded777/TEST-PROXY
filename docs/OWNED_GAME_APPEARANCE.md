@@ -1,14 +1,14 @@
 # Local appearance in the owned experience
 
-**Published and visibly verified in normal Roblox Player, 1 December 2026.** The selected outfit appears locally in Sky Rush Obby, and later compatible selections now sync automatically. Version 40 added automatic updates and replication-completeness fixes; version 51 adds an immediate selection read and an owner-only loading cover with asset preloading. See [OUTFIT_SYNC.md](OUTFIT_SYNC.md) for operation and architecture.
+**Version 64 is published in Sky Rush Obby, 1 December 2026.** The owner-only visual now supports validated accessory position, rotation, and scale adjustments and coalesces repeated in-flight builds. A persistent uploader avoids restarting Studio for every equip. Two real proxy equips became ready in normal Player in 2.940 and 2.107 seconds in the same session, and the current outfit was restored. See [OUTFIT_SYNC.md](OUTFIT_SYNC.md) for operation, evidence, and limits. This is not a guarantee for every asset or instantaneous loading.
 
 The user explicitly authorized publishing the creator scripts. Public experience metadata and an authenticated Studio check confirmed ownership. The installer checked the target place, universe, signed-in Studio account, and existing script sources. This solution applies to that owned experience; the universal proxy path for other creators' games remains unresolved.
 
-The latest fresh live test verified the subsequently selected 17-item black outfit with white wings after restarting a stopped sync watcher. The loading cover cleared after the renderer-ready event. See `diagnostics/owned-game-sync/join-readiness/live-result.json`. The earlier three-change test below remains historical evidence; the current selection is the user’s newer outfit.
+An earlier fresh live test verified a 17-item black outfit with white wings after restarting a stopped sync watcher. The loading cover cleared after the renderer-ready event. See `diagnostics/owned-game-sync/join-readiness/live-result.json`. The earlier three-change test below remains historical evidence; the current selection is the user’s newer outfit.
 
 ## Implementation
 
-- `owned_outfit_sync.py` watches the active account's simulated selection and uploads a validated description to the dedicated `LocalOutfitSync_v1` store through an authenticated background Studio helper. It confirms the exact revision with an uncached read. The normal launcher starts the configured watcher automatically.
+- `owned_outfit_sync.py` and `owned_outfit_worker.py` watch the active account's simulated selection and upload a validated description to the dedicated `LocalOutfitSync_v1` store through a persistent authenticated background Studio helper. It confirms the exact revision with an uncached read. The normal launcher starts the configured watcher automatically.
 - `studio/LocalAvatarSelection.luau` validates descriptions, colors, supported properties, accessories, ownership, and selection revisions.
 - `studio/LocalAvatarSource.server.luau` polls the dedicated selection key while the owner is present and creates an engine-built appearance source in ReplicatedStorage. It strips scripts from generated models and includes a render-node manifest.
 - `studio/LocalAvatarVisual.luau` validates actual accessories and render nodes before cloning the source locally. It hides the original locally, follows its root, and mirrors animations. The original character retains movement, collisions, and camera control. The visual has no collision, touch, or query participation.
@@ -21,11 +21,11 @@ Production adds `ServerScriptService.LocalAvatarSource` and `StarterPlayer.Start
 
 Version 30 first verified a published snapshot. An earlier automatic-update build exposed partial-model replication: cached description metadata was correct while visible accessories were missing. Version 40 waits for actual accessories and expected render nodes before replacing the visual. Server-only cache descendants are excluded from this check.
 
-The final live test changed the selected 18-item winged outfit to a 17-item alternative without wings, then to the account's original 10-item look, then back to the selected winged outfit. Screenshots verified each look at Stage 17 in normal Player with **Outfit: On**. All three changes passed through the running proxy's simulated equip endpoint, without sending account credentials or saving the real account avatar. The game session stayed open and no further publication was needed. The selected original outfit is restored.
+The historical version-40 live test changed the selected 18-item winged outfit to a 17-item alternative without wings, then to the account's original 10-item look, then back to the selected winged outfit. Screenshots verified each look at Stage 17 in normal Player with **Outfit: On**. All three changes passed through the running proxy's simulated equip endpoint, without sending account credentials or saving the real account avatar. The game session stayed open and no further publication was needed. The selected original outfit is restored.
 
-The stronger isolated native fixture passed two player-character generations and two outfit changes with zero failures. It checks actual accessories, rejects an intentionally incomplete source, follows movement, mirrors animation, checks noncollision, and restores visibility when disabled. The server independently confirms the visual and visibility changes remain local. Live toggle and respawn were not exercised in the final live acceptance session; their coverage comes from the isolated fixture.
+The latest isolated native fixture passed two player-character generations, two outfit changes, and all three accessory adjustment checks with zero failures. It checks actual accessories, rejects an intentionally incomplete source, follows movement, mirrors animation, checks noncollision, and restores visibility when disabled. The server independently confirms the visual and visibility changes remain local. Live toggle and respawn were not exercised in the final live acceptance session; their coverage comes from the isolated fixture.
 
-The Python regression suite completed with **273 tests, OK, 18 skipped** for unavailable recorded fixtures.
+The Python regression suite completed with **281 tests, OK, 18 skipped** for unavailable recorded fixtures.
 
 Private evidence under `diagnostics/owned-game-sync/`:
 
@@ -50,4 +50,4 @@ Historical snapshot evidence remains under `diagnostics/owned-game-preview/`.
 - Keep the simulation proxy and watcher running for new selections. Upload, polling, and asset loading introduce delay. Studio must remain installed and signed in for the background uploader, but changing an outfit requires no manual Studio editing or publishing.
 - The arbitrary-game proxy path remains unresolved. This creator-installed success does not establish UDP outfit replacement.
 
-To revert the published behavior, remove the two production scripts and publish the reverted experience. New servers then use the original appearance behavior.
+To revert the published behavior, remove the two production scripts and the join-cover script, then publish the reverted experience. New servers then use the original appearance behavior.

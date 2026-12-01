@@ -22,6 +22,23 @@ SCALES={'height':'HeightScale','width':'WidthScale','depth':'DepthScale','head':
     'bodyType':'BodyTypeScale','proportion':'ProportionScale'}
 
 
+def adjustment_vector(value, field):
+    if isinstance(value, dict):
+        if set(value)=={'x','y','z'}:value=[value[k] for k in ('x','y','z')]
+        elif set(value)=={'X','Y','Z'}:value=[value[k] for k in ('X','Y','Z')]
+        else:raise ValueError('Invalid accessory adjustment vector')
+    if not isinstance(value,(list,tuple)) or len(value)!=3:
+        raise ValueError('Accessory adjustment requires three coordinates')
+    result=[]
+    for number in value:
+        if isinstance(number,bool) or not isinstance(number,(int,float)) or not math.isfinite(number):
+            raise ValueError('Invalid accessory adjustment coordinate')
+        if (field=='scale' and not 0<number<=10) or (field!='scale' and abs(number)>1000):
+            raise ValueError('Accessory adjustment is outside supported bounds')
+        result.append(float(number))
+    return result
+
+
 def description(model,layering=None):
     model=avatar_model.canonical(model);validate_selection(model)
     result={'properties':{},'colors':{},'accessories':[],'unsupported':[],'metadata_notes':[]}
@@ -42,6 +59,10 @@ def description(model,layering=None):
             result['properties'][prop]=identifier
         elif kind in ACCESSORIES:
             item={'AssetId':identifier,'AccessoryType':ACCESSORIES[kind]}
+            for field in ('position','rotation','scale'):
+                if field in meta:
+                    item[field.capitalize()]=adjustment_vector(meta[field],field)
+                    interpreted.add(field)
             has_layer=(layering or {}).get(identifier)
             layered=64<=kind<=72 or has_layer is True
             if has_layer is False and 64<=kind<=72:

@@ -84,5 +84,17 @@ class OwnedOutfitSyncTests(unittest.TestCase):
             self.assertEqual(status['phase'],'sync_failed')
             self.assertFalse(status['live_appearance_verified'])
 
+    def test_quick_equips_coalesce_before_the_short_debounce_expires(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);self.fixture(root);target,first=sync.selection(root)
+            latest=copy.deepcopy(first);latest['fingerprint']='b'*64
+            with patch.object(sync,'selection',side_effect=[(target,c) for c in (first,latest,latest,latest)]), \
+                 patch.object(sync.time,'monotonic',side_effect=[0,.1,.2,.36]), \
+                 patch.object(sync,'status'), \
+                 patch.object(sync,'upload',return_value={'revision':12}) as upload, \
+                 patch.object(sync.time,'sleep',side_effect=[None,None,None,KeyboardInterrupt]):
+                with self.assertRaises(KeyboardInterrupt):sync.watch(root)
+            self.assertEqual([call.args[1]['fingerprint'] for call in upload.call_args_list],['b'*64])
+
 
 if __name__=='__main__':unittest.main()

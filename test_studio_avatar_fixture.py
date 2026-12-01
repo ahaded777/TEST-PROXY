@@ -33,12 +33,25 @@ class StudioAvatarFixtureTests(unittest.TestCase):
             {'AssetId':5,'AccessoryType':'Pants','IsLayered':True,'Order':4,'Puffiness':.25}])
         self.assertEqual(data['unsupported'],[])
 
-    def test_unknown_types_and_transform_metadata_are_reported_not_claimed_complete(self):
+    def test_unknown_types_are_reported_and_known_adjustments_are_projected(self):
         spec=description({'assets':[{'id':1,'assetType':{'id':999}},
             {'id':2,'assetType':{'id':8},'meta':{'position':[1,2,3]}}]})
-        self.assertEqual({r['asset_id'] for r in spec['unsupported']},{1,2})
+        self.assertEqual({r['asset_id'] for r in spec['unsupported']},{1})
+        self.assertEqual(spec['accessories'][0]['Position'],[1.,2.,3.])
         for scales in ({'height':float('nan')},{'height':True}):
             with self.assertRaises(ValueError):description({'assets':[],'scales':scales})
+
+    def test_accessory_adjustments_preserve_axes_and_reject_malformed_values(self):
+        meta={'position':{'x':.1,'y':.2,'z':.3},'rotation':{'X':0,'Y':15,'Z':0},'scale':[1.1,1,1]}
+        spec=description({'assets':[{'id':1,'assetType':{'id':8},'meta':meta}]})
+        self.assertEqual(spec['unsupported'],[])
+        self.assertEqual(spec['accessories'][0]['Position'],[.1,.2,.3])
+        self.assertEqual(spec['accessories'][0]['Rotation'],[0.,15.,0.])
+        self.assertEqual(spec['accessories'][0]['Scale'],[1.1,1.,1.])
+        for field,value in [('scale',[0,1,1]),('scale',[float('nan'),1,1]),('position',[True,0,0]),
+                            ('position',{'x':1,'y':2}),('rotation',[1,2])]:
+            with self.subTest(field=field,value=value),self.assertRaises(ValueError):
+                description({'assets':[{'id':1,'assetType':{'id':8},'meta':{field:value}}]})
 
     def test_meta_format_version_is_not_mistaken_for_transform_or_asset_revision(self):
         model={'assets':[{'id':1,'assetType':{'id':41},'meta':{'version':1}}]}

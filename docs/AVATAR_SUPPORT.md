@@ -2,6 +2,8 @@
 
 This document separates model/API coverage from native rendering coverage. “Included in the selected model” and “structurally round-tripped” are useful checks, but neither means “visibly correct in every game.”
 
+**Owned-game update, 1 December 2026:** version 64 uses Roblox's engine appearance builder for the creator-installed local visual. Compatible R15 looks and validated accessory position, rotation, and scale adjustments passed native and live checks. The persistent uploader reduced startup overhead; two live changes took 2.940 and 2.107 seconds end to end. See [OUTFIT_SYNC.md](OUTFIT_SYNC.md). The experimental arbitrary-game matrix below describes the separate unresolved proxy path, not the creator-installed renderer. Every catalog item/rig and zero-delay loading remain unverified.
+
 ## Compatibility matrix
 
 The [body integration report](BODY_PREVIEW_WORKFLOW.md) adds offline R15 rigid/R6 CharacterMesh planning and verified supported Studio NPC cases. This matrix's experimental in-game column refers to Roblox Player; Studio NPC success does not enable live body replacement.

@@ -102,7 +102,12 @@ def stop_helpers():
             continue
         process = project_process(pid, script, ROOT)
         if process:
-            stop_process(process,interrupt=True)
+            if script=='owned_outfit_sync.py':
+                # Let its current write finish and its Studio child restore the
+                # unpublished HTTP setting before escalating process shutdown.
+                stop_process(process,timeout=30,interrupt=True)
+            else:
+                stop_process(process,interrupt=True)
             print(f'Stopped {script} (PID {pid}).', flush=True)
         pidfile.unlink(missing_ok=True)
 

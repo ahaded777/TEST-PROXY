@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import signal
 
 from atomic_game_plan import publish
 from prepare_owned_game_preview import config_from_state, literal
@@ -125,7 +126,7 @@ def status(root, phase, **fields):
         'place_republished':False, 'live_appearance_verified':False, **fields})
 
 
-def watch(root=ROOT, once=False, debounce=1.5):
+def watch(root=ROOT, once=False, debounce=.25):
     root = Path(root)
     pending = None
     stable_since = 0
@@ -158,15 +159,23 @@ def watch(root=ROOT, once=False, debounce=1.5):
             if once:
                 raise
             failed_until = time.monotonic() + 10
-        time.sleep(.5)
+        time.sleep(.25)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--once', action='store_true')
+    parser.add_argument('--legacy-worker', action='store_true', help='Use a separate Studio upload process per selection')
     args = parser.parse_args()
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
     try:
-        watch(once=args.once)
+        if args.once or args.legacy_worker:
+            watch(once=args.once)
+        else:
+            from owned_outfit_worker import watch as persistent_watch
+            persistent_watch()
     except KeyboardInterrupt:
         status(ROOT, 'stopped')
 

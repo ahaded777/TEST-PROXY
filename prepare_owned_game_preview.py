@@ -50,6 +50,10 @@ def prepare(output):
     alternative_model['assets']=[asset for asset in alternative_model.get('assets',[])
                                 if asset.get('assetType',{}).get('id')!=46]
     alternative_model.setdefault('scales',{})['width']=.85 if float(alternative_model.get('scales',{}).get('width',1))!=.85 else 1
+    for asset in alternative_model.get('assets',[]):
+        if asset.get('assetType',{}).get('id') in (8,41) and not data['accessory_layering'].get(asset['id']):
+            asset.setdefault('meta',{}).update(position=[0,.05,0],rotation=[0,15,0],scale=[1.05,1.05,1.05])
+            break
     alternative,_=config_from_state(alternative_state,ROOT/'diagnostics/avatar-models')
     alternative_source='return game:GetService("HttpService"):JSONDecode('+literal(json.dumps(alternative,separators=(',',':')))+')\n'
     source=(ROOT/'studio/LocalAvatarSource.server.luau').read_text()
