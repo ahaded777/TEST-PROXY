@@ -22,6 +22,16 @@ The launch helpers discover Roblox/Fishstrap Player versions automatically. If y
 
 All purchase prompts clearly identify local simulation. Simulated balance, purchase history, and outfit edits are local project data; they do not charge Robux, grant Roblox ownership, or save avatar changes to Roblox.
 
+For a profile picture matching the selected local outfit, enable **Settings → Match profile portrait to outfit (head, shoulders and chest)**, then restart the local preview. The complete clothing model comes from Roblox's try-on preview. A separate background process renders that model with a straight-on camera and an upper-body crop. Extended arms and cloaks do not shrink the face. The generated PNG is cached and used only for the intercepted client's own thumbnail. Your public account picture and other users' pictures remain unchanged.
+
+The preview uses the current client's authenticated avatar-read context in memory, only on the fixed `avatar.roblox.com/v1/avatar/render` endpoint. CDN model and texture reads carry no account credentials. It does not save an account avatar, create an outfit, or send a purchase. Preview work and rasterization run outside the relay process; optional asset capture remains disabled for this mode. Before a new portrait is ready, the original thumbnail is preserved. A native page that already cached the original image can require a Player restart after rendering completes.
+
+Renderer version 7 includes the selected torso, shoulders, layered clothing and accessories from the baked try-on model. The regression suite passed **399 tests, 28 skipped, no failures/errors** (`diagnostics/bust-frontal-full.log`). Earlier head-only and angled portraits are superseded by this front-facing chest framing.
+
+Native verification confirmed the frontal head, both shoulders and chest in the own-profile circle, beside the same selected 3D outfit. The current screenshot and PNG are saved privately in `diagnostics/bust-frontal-proof/`. The proxy remains in local purchase/inventory mode with additional asset capture disabled.
+
+Version 8 moves the portrait camera closer, retaining the shoulders and upper chest while increasing the head's size in the circle. The native result is saved at `diagnostics/portrait-zoom-proof/native-profile-closer.png`; 18 focused renderer/preview checks passed (`diagnostics/portrait-zoom-tests.log`).
+
 ## Data and troubleshooting
 
 The app stores state in `diagnostics/local-inventory.json` and other diagnostics files. Back up the project before manually editing these files. Do not share `diagnostics`, `captures`, or `decoded_responses` without reviewing them for account data and session secrets.

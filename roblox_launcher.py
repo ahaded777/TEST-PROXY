@@ -13,6 +13,7 @@ import psutil
 from roblox_runtime import ROOT, find_player, matching_players, project_process, stop_process
 from xmodz_paths import diagnostics_root, project_root
 from prepare_owned_game_preview import missing_studio_sources
+from decoder_sources import decoder_sources as locate_decoder_sources
 
 def _data_root():
     return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
@@ -26,7 +27,7 @@ HELPERS = (('game-skins-watcher.pid', 'auto_game_skins.py'),
 # kills the Player with SIGPIPE.
 PROXY_PORT = 8877
 DEPENDENCIES = ('mitmproxy', 'mitmproxy_rs', 'cryptography', 'h11', 'hpack',
-                'aioquic', 'zstandard', 'numpy', 'PIL', 'DracoPy', 'psutil')
+                'aioquic', 'zstandard', 'numpy', 'PIL', 'DracoPy', 'psutil', 'lz4')
 
 
 def check(player=None):
@@ -36,14 +37,14 @@ def check(player=None):
         player_error = None
     except (ValueError, OSError) as error:
         executable, player_error = None, str(error)
-    decoder_sources = {
-        'modern_decoder': (_data_root() / 'udp-research/modern-decoder/src/core/state.py').is_file(),
-        'legacy_decoder': (_data_root() / 'udp-research/decoder/python/rbxraknet').is_dir(),
-    }
+    source_paths = locate_decoder_sources(ROOT, _data_root())
+    decoder_sources = {name: source is not None for name, source in source_paths.items()}
     return {'platform': sys.platform, 'python': sys.version.split()[0],
             'player': executable, 'player_error': player_error,
             'diagnostics': str((_data_root()).resolve()),
             'missing_dependencies': missing, 'decoder_sources': decoder_sources,
+            'decoder_source_paths': {name: str(source) if source else None
+                                     for name, source in source_paths.items()},
             'http_ready': executable is not None and not missing,
             'game_tools_ready': not missing and all(decoder_sources.values()),
             'owned_game_missing_sources': missing_studio_sources(ROOT),
@@ -93,7 +94,7 @@ def relay_command(args):
         (args.simulate_purchases, '--simulate-purchases'),
         (args.simulate_inventory or args.local_game_skins or clothing_preview, '--simulate-inventory'),
         (args.capture_game_udp or args.local_game_skins, '--capture-game-udp'),
-        (args.capture_avatar_assets or args.local_game_skins or args.simulate_inventory or clothing_preview, '--capture-avatar-assets'),
+        (args.capture_avatar_assets or args.local_game_skins or clothing_preview, '--capture-avatar-assets'),
         (args.local_game_skins, '--local-game-skins'),
         (clothing_preview,'--local-clothing-preview'),
     ):

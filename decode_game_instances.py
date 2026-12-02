@@ -18,7 +18,8 @@ from xmodz_paths import diagnostics_root, project_root
 
 def _data_root():
     return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
-sys.path.insert(0,str(_data_root()/'udp-research/modern-decoder/src'))
+from decoder_sources import activate_decoder
+activate_decoder('modern_decoder')
 from core.state import DecoderState
 from core.stream import StreamReader
 from packets.roblox_types import read_reference
@@ -53,7 +54,15 @@ def separate_shared_data(packet):
     return result
 
 
-def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=False):
+class UnverifiedRecordBoundary(ValueError):
+    """Retain a diagnostic candidate without accepting it as a decoded record."""
+    def __init__(self, record, next_tag):
+        super().__init__('unsupported record boundary')
+        self.record = record
+        self.next_tag = next_tag
+
+
+def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=False,trace=None):
     state=DecoderState(schema=schema_state.schema)
     state.string_cache=list(schema_state.string_cache)
     state.shared_strings=dict(schema_state.shared_strings)
@@ -72,7 +81,8 @@ def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=F
             index=reader.u8()
             if index==255: break
             if index>=len(cls.properties) or index<=previous:
-                raise ValueError('property indices must be ordered within class')
+                raise ValueError(f'property indices must be ordered within class: '
+                                 f'{cls.name} index {index} after {previous} at byte {field_start}')
             previous=index
             prop=cls.properties[index]
             begin=reader.pos
@@ -94,6 +104,10 @@ def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=F
             props.append({'name':prop.name,'type':prop.type_id,'value':value,
                           'group':group,'field_offset':field_start,'value_offset':begin,
                           'value_end':reader.pos,'encoded_hex':payload[begin:reader.pos].hex()})
+            if trace is not None:
+                trace.append({'name':prop.name,'type':prop.type_id,'group':group,
+                              'index':index,'field_offset':field_start,
+                              'value_bytes':reader.pos-begin})
     # Streamed join records reference the separate shared-string table; they
     # do not append deferred string definitions to each instance record.
     unresolved=[]
@@ -106,14 +120,14 @@ def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=F
         else:resolve_deferred_strings(reader,state,deferred)
     parent=read_reference(reader)
     if unresolved and parent.peer_id not in (0,1):raise ValueError('Unresolved shared data has invalid parent encoding')
-    if not join and reader.pos<len(payload) and payload[reader.pos] not in (0,0xc2,0x0d,0x4f,0x45,0x99,0x96,0xc1,0x64):
-        raise ValueError('unsupported record boundary')
-    schema_state.string_cache=state.string_cache
-    schema_state.shared_strings.update(state.shared_strings)
-    schema_state.shared_strings=state.shared_strings
     result={'reference':reference.format_short(),'peer':reference.peer_id,'instance_id':reference.instance_id,
             'class':cls.name,'class_id':class_id,'parent':parent.format_short(),
             'record_start':offset,'record_end':reader.pos,'properties':props}
+    if not join and reader.pos<len(payload) and payload[reader.pos] not in (0,0xc2,0x0d,0x4f,0x45,0x99,0x96,0xc1,0x64):
+        raise UnverifiedRecordBoundary(result, payload[reader.pos])
+    schema_state.string_cache=state.string_cache
+    schema_state.shared_strings.update(state.shared_strings)
+    schema_state.shared_strings=state.shared_strings
     if join: result['shared_string_hashes']=deferred.pending_hashes
     if unresolved:result['unresolved_shared_string_hashes']=unresolved
     return result
@@ -164,6 +178,9 @@ def streamed_candidates(packet,state):
 def decode(capture=None):
     capture=Path(capture) if capture else _data_root()/'game-udp/20261127-225613'
     state=DecoderState()
+    from replication_layout import inspect_layout
+    layout=inspect_layout(capture)
+    (capture/'replication-layout-report.json').write_text(json.dumps(layout,indent=2))
     streams=list((capture/'payloads').glob('server-*.bin'))
     if not streams:raise ValueError('Waiting for authenticated server replication streams')
     main_stream=max(streams,key=lambda x:x.stat().st_size)
@@ -253,6 +270,10 @@ def decode(capture=None):
             'own_character_classes':dict(Counter(x['class'] for x in own)),
             'candidate_failures':dict(failures.most_common(8)),
             'separate_shared_definitions':len(shared_data),
+            'stream_packet_tags':layout['stream_packet_tags'],
+            'known_replication_envelopes':layout['known_c3_envelopes'],
+            'unknown_layout_observed':layout['unknown_layout_observed'],
+            'decode_blocker':'current_replication_layout_unsupported' if layout['unknown_layout_observed'] and not root else None,
             'live_mutation_enabled':False}
     (capture/'instances-candidates.json').write_text(json.dumps(list(instances.values()),indent=2))
     (capture/'own-character-candidates.json').write_text(json.dumps(own,indent=2))

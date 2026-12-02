@@ -114,6 +114,62 @@ class LocalHeadshotTests(unittest.TestCase):
         self.assertTrue(np.array_equal(np.array([1,0,0])@orientation.T+position,[1,3,3]))
         self.assertTrue(np.array_equal(anchors['FaceFrontAttachment'][0],[0,0,-1]))
 
+    def test_real_separate_renderer_produces_png_from_cached_geometry(self):
+        models=self.root/'avatar-models';models.mkdir()
+        resources=self.root/'headshot-render/resources';resources.mkdir(parents=True)
+        (models/'123.rbxm').write_text('<roblox version="4"><Item class="SpecialMesh"><Properties>'
+            '<Content name="MeshId"><url>rbxassetid://801</url></Content>'
+            '<Content name="TextureId"><url>rbxassetid://901</url></Content>'
+            '</Properties></Item></roblox>')
+        (resources/'801.bin').write_bytes(b'version 1.01\n1\n'
+            b'[-1,-1,0][0,0,-1][0,1,0][1,-1,0][0,0,-1][1,1,0][0,1,0][0,0,-1][0.5,0,0]')
+        Image.new('RGBA',(2,2),'white').save(resources/'901.bin',format='PNG')
+        self.path.unlink()
+        result=portraits.render_offline(self.model,self.path)
+        self.assertEqual(result['pieces'],1)
+        self.assertGreater(result['visible_pixels'],0)
+        with Image.open(self.path) as image:
+            self.assertEqual(image.size,(420,420))
+            alpha=np.asarray(image)[...,3].copy()
+        self.assertGreater(int(np.count_nonzero((alpha>0)&(alpha<255))),0)
+
+    def test_zstd_ktx2_client_texture_decodes_and_rejects_truncation(self):
+        import zstandard
+        # One four-by-four opaque red BC1 block, stored as KTX2 level zero.
+        raw=struct.pack('<HHI',0xf800,0,0)
+        packed=zstandard.ZstdCompressor().compress(raw)
+        header=b'\xabKTX 20\xbb\r\n\x1a\n'+struct.pack('<9I',131,1,4,4,0,0,1,1,2)+bytes(32)
+        payload=header+struct.pack('<3Q',104,len(packed),len(raw))+packed
+        path=self.root/'client.ktx2';path.write_bytes(payload)
+        pixels=portraits.texture(path)
+        self.assertEqual(pixels.shape,(4,4,4))
+        self.assertTrue(np.all(pixels==[255,0,0,255]))
+        path.write_bytes(payload[:-1])
+        with self.assertRaises(ValueError):portraits.texture(path)
+
+    def test_neck_accessory_uses_torso_joint_in_head_coordinates(self):
+        image=self.root/'headshot-render/resources/901.bin'
+        image.parent.mkdir(parents=True,exist_ok=True)
+        Image.new('RGBA',(2,2),'white').save(image,format='PNG')
+        identity=[1,0,0,0,1,0,0,0,1]
+        def anchor(name,y):return {'class':'Attachment','properties':{
+            'Name':name,'CFrame':{'position':[0,y,0],'rotation':identity}}}
+        def geometry(mid):return {'class':'SpecialMesh','properties':{
+            'MeshId':'rbxassetid://'+str(mid),'TextureId':'rbxassetid://901'}}
+        head=[anchor('NeckRigAttachment',-.5),geometry(801)]
+        torso=[anchor('NeckRigAttachment',1),anchor('NeckAttachment',.8)]
+        neck=[anchor('NeckAttachment',.1),geometry(802)]
+        model={'assets':[{'id':3,'assetType':{'id':43}},
+            {'id':1,'assetType':{'id':17}},{'id':2,'assetType':{'id':27}}]}
+        vertices=np.array([[0,0,0],[1,0,0],[0,1,0]],dtype=float)
+        faces=np.array([[0,1,2]],dtype=np.uint32);uv=np.array([[0,0],[1,0],[0,1]],dtype=float)
+        with patch.object(portraits,'read_model',side_effect=lambda p:{'1.rbxm':head,'2.rbxm':torso,'3.rbxm':neck}[p.name]), \
+             patch.object(portraits,'mesh',return_value=(vertices,faces,uv)):
+            pieces=portraits.scene(model)
+        self.assertEqual(len(pieces),2)
+        self.assertTrue(np.allclose(pieces[0][0],vertices))
+        self.assertTrue(np.allclose(pieces[1][0],vertices+[0,-.8,0]))
+
     def test_neck_accessory_is_included_when_head_has_matching_anchor(self):
         texture_path=self.root/'headshot-render/resources/901.bin'
         texture_path.parent.mkdir(parents=True,exist_ok=True)

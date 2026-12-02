@@ -29,7 +29,7 @@ Display and inventory simulation:
 ./start_currency_edit.sh --simulate-inventory
 ```
 
-Inventory simulation automatically enables existing model capture. `--capture-avatar-assets` can also enable it explicitly. Observation cannot be combined with inventory/purchase simulation or local game skins. `--capture-purchases` observes and forwards genuine purchase responses; it rejects simulation combinations.
+Inventory simulation uses the client's normal asset downloads. Extra model capture is opt-in with `--capture-avatar-assets`, and is also enabled for local headshot rendering, classic-clothing preview, or local game skins. This avoids duplicate resource collection during normal catalog browsing. Observation cannot be combined with inventory/purchase simulation or local game skins. `--capture-purchases` observes and forwards genuine purchase responses; it rejects simulation combinations.
 
 Stop this workspace's helpers:
 

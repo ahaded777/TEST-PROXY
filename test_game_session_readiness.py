@@ -64,7 +64,7 @@ class GameReadinessTests(unittest.TestCase):
             recorder=GameCapture(root/'diagnostics/game-udp')
             flow=SimpleNamespace(client_conn=SimpleNamespace(id='game'),
                 server_conn=SimpleNamespace(address=('127.0.0.1',53640)))
-            recorder.record(flow,SimpleNamespace(content=initial(True,buffer.data),from_client=True,timestamp=1))
+            recorder.record(flow,SimpleNamespace(content=initial(True,buffer.data),from_client=True,timestamp=1),process_id=123)
             capture=recorder.sessions['game'].root
             with patch.object(decoder,'ROOT',root):report=decoder.decode(capture,server_only=True)
             self.assertEqual(report['application_protocol_kind'],'roblox_rtcio')
@@ -74,6 +74,9 @@ class GameReadinessTests(unittest.TestCase):
             marker=json.loads((capture/'game-session-marker.json').read_text())
             self.assertFalse(marker['game_session'])
             self.assertFalse(marker['replication_verified'])
+            self.assertEqual(marker['player_pid'],123)
+            metadata=json.loads((capture/'metadata.jsonl').read_text().splitlines()[0])
+            self.assertEqual(metadata['player_pid'],123)
 
     def test_http3_handshake_is_classified_without_claiming_game_replication(self):
         buffer=Buffer(capacity=2048)

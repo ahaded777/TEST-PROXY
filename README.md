@@ -1,5 +1,7 @@
 # XMODZ local Roblox proxy
 
+**Lobby-to-game investigation, 2 December 2026:** the selected outfit is persisted locally, but simulation blocks the real avatar save. A fresh public API comparison confirms that the current local and platform appearances differ. The existing desktop now includes a read-only comparison and manual Roblox avatar handoff; it does not implement universal private outfits in third-party games. See [the findings, implementation, and test procedure](docs/LOBBY_TO_GAME_HANDOFF.md).
+
 This is a macOS/Windows development project for observing selected traffic from a local Roblox Player, maintaining account-scoped avatar preview state, and experimenting with local appearance rendering. It is a collection of scripts, not a finished portable application.
 
 **On macOS, start with [MACOS.md](docs/MACOS.md).** It covers setup, launch/check/stop commands, the portable watcher and capture path, native Mach-O inspection, and remaining Windows-specific research tools. `./start_currency_edit.sh --check` checks prerequisites without starting anything.
@@ -53,5 +55,7 @@ Read [SHARING.md](docs/SHARING.md) before copying this folder. `diagnostics`, `c
 ## Windows desktop and local purchase integration
 
 The merged Windows app starts with `start_xmodz.ps1`. The local desktop, persistent spending wallet, atomic local item transactions, and configurable read-only balance display are retained. See [the desktop guide](docs/USER_GUIDE.md), [local purchases](docs/LOCAL_PURCHASE_WORKFLOW.md), and [Custom Robux Display](docs/CUSTOM_ROBUX_DISPLAY.md).
+
+For the repository's native local purchase/avatar simulation on Windows, use `start_local_preview.ps1` or **Settings → Start local preview**. This enables purchase blocking and the local inventory, then links the spending wallet after current-session authentication. `start_currency_edit.ps1` without simulation flags only changes the balance display.
 
 Upstream live macOS/owned-game statements above are historical upstream evidence, not verification of this Windows merge. See [the merge report](docs/MERGE_REPORT.md) for the checks performed here and missing external resources.

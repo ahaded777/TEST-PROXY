@@ -89,6 +89,9 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             mark('authenticated_application_available')
             timed('stream_extraction_seconds',lambda:extract(capture))
             replication=timed('instance_decode_seconds',lambda:decode_instances(capture))
+            if replication.get('decode_blocker'):
+                raise ValueError('Authenticated session uses an unsupported replication layout; '
+                                 'current-session own-character decoding is required before arming')
             if not replication['own_character_reference']:raise ValueError('Waiting for own character replication')
             mark('own_character_identified')
             build_options={'defer_missing_models':True,'write_output':False,'return_plan':True}

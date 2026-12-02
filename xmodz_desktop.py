@@ -6,7 +6,10 @@ import argparse
 import re
 import subprocess
 import sys
+import queue
+import threading
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -259,6 +262,7 @@ class XmodzDesktop(tk.Tk):
         ttk.Separator(controls).pack(fill='x', pady=12)
         ttk.Button(controls, text='Import avatar JSON', command=self._import_avatar).pack(fill='x', pady=3)
         ttk.Button(controls, text='Export avatar JSON', command=self._export_avatar).pack(fill='x', pady=3)
+        ttk.Button(controls, text='Lobby to live game handoff', command=self._show_outfit_handoff).pack(fill='x', pady=3)
         ttk.Button(controls, text='Export Roblox Studio preview', command=self._export_studio_preview).pack(fill='x', pady=3)
         ttk.Label(controls, text='Preview rendering supports only selected captured heads and accessories. Body/clothing parity is not available here.',
                   style='PanelMuted.TLabel', wraplength=250).pack(anchor='w', pady=(18, 0))
@@ -295,6 +299,98 @@ class XmodzDesktop(tk.Tk):
             defaultextension='.json', filetypes=(('XMODZ avatar JSON', '*.json'), ('All files', '*.*')))
         if path:
             self._perform(lambda: self.service.export_avatar(path), 'Avatar model exported. The file does not contain balance or account credentials.')
+
+    def _show_outfit_handoff(self):
+        import outfit_handoff
+        try:
+            report = self.service.outfit_handoff()
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            messagebox.showerror('Handoff unavailable', str(error), parent=self)
+            return None
+        window = tk.Toplevel(self)
+        window.title('Lobby to live game handoff')
+        window.geometry('940x650')
+        window.configure(bg=BG)
+        window.transient(self)
+        ttk.Label(window, text='Normal Roblox avatar handoff', style='Title.TLabel').pack(anchor='w', padx=20, pady=(16, 4))
+        ttk.Label(window, text='Manual account-avatar workflow. Changes on Roblox are normally visible to other players.',
+                  style='Muted.TLabel', wraplength=860).pack(anchor='w', padx=20)
+        status = tk.StringVar(value='Snapshot of your existing selection; refresh to read the saved Roblox avatar.')
+        ttk.Label(window, textvariable=status, style='Muted.TLabel', wraplength=860).pack(anchor='w', padx=20, pady=8)
+        content = ttk.Frame(window)
+        content.pack(fill='both', expand=True, padx=20)
+        text = tk.Text(content, wrap='word', bg=PANEL, fg=TEXT, relief='flat', font=('Consolas', 10))
+        scroll = ttk.Scrollbar(content, orient='vertical', command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        text.pack(fill='both', expand=True)
+        current = {'report': report}
+        pending = {'timer': None}
+
+        def cancel_poll(event):
+            if event.widget is window and pending['timer'] is not None:
+                window.after_cancel(pending['timer'])
+                pending['timer'] = None
+
+        window.bind('<Destroy>', cancel_poll)
+
+        def display(value):
+            current['report'] = value
+            text.configure(state='normal')
+            text.delete('1.0', 'end')
+            text.insert('1.0', outfit_handoff.checklist(value))
+            text.configure(state='disabled')
+
+        buttons = ttk.Frame(window)
+        buttons.pack(fill='x', padx=20, pady=16)
+
+        def refresh():
+            refresh_button.configure(state='disabled')
+            status.set('Reading the public saved-avatar API; your local outfit remains unchanged...')
+            results = queue.Queue()
+
+            def read():
+                try:
+                    results.put((self.service.outfit_handoff(refresh_platform=True), None))
+                except (ValueError, OSError, KeyError, TypeError) as error:
+                    results.put((None, str(error)))
+
+            def poll():
+                pending['timer'] = None
+                if not window.winfo_exists():
+                    return
+                try:
+                    value, error = results.get_nowait()
+                except queue.Empty:
+                    pending['timer'] = window.after(100, poll)
+                    return
+                refresh_button.configure(state='normal')
+                if error:
+                    status.set('Refresh failed: ' + error + ' Displayed snapshot has not been refreshed.')
+                else:
+                    display(value)
+                    status.set('Saved platform appearance read at ' + value['checkedUtc'] + '. Live character rendering is unverified.')
+
+            threading.Thread(target=read, daemon=True).start()
+            pending['timer'] = window.after(100, poll)
+
+        def export():
+            path = filedialog.asksaveasfilename(parent=window, title='Export outfit handoff',
+                defaultextension='.json', filetypes=(('JSON report', '*.json'), ('Text checklist', '*.txt')))
+            if path:
+                try:
+                    self.service.export_outfit_handoff(path, current['report'])
+                    status.set('Handoff exported. This file does not apply an outfit to Roblox.')
+                except (ValueError, OSError) as error:
+                    messagebox.showerror('Export failed', str(error), parent=window)
+
+        refresh_button = ttk.Button(buttons, text='Refresh saved Roblox avatar', command=refresh)
+        refresh_button.pack(side='left')
+        ttk.Button(buttons, text='Open Roblox avatar editor',
+                   command=lambda: webbrowser.open_new_tab(outfit_handoff.AVATAR_EDITOR_URL)).pack(side='left', padx=8)
+        ttk.Button(buttons, text='Export checklist / JSON', command=export).pack(side='left')
+        display(report)
+        return window
 
     def _export_studio_preview(self):
         path = filedialog.asksaveasfilename(parent=self, title='Export Studio-only avatar preview',
@@ -572,9 +668,9 @@ class XmodzDesktop(tk.Tk):
         ttk.Label(note, text='Account-associated local data is stored under diagnostics. Review captures and logs before sharing this folder.',
                   style='PanelMuted.TLabel', wraplength=780).pack(anchor='w', pady=(4, 0))
         self.headshot_preview_value = tk.BooleanVar(value=self.service.local_headshot_preview_enabled())
-        ttk.Checkbutton(note, text='Use a rendered headshot in this intercepted client when available',
+        ttk.Checkbutton(note, text='Match profile portrait to outfit (head, shoulders and chest)',
             variable=self.headshot_preview_value, command=self._toggle_headshot_preview).pack(anchor='w', pady=(10, 2))
-        ttk.Label(note, text='Requires the local relay and cached compatible avatar resources. It changes only the local preview, not your Roblox account or public profile image.',
+        ttk.Label(note, text='Requires the local preview relay and an open Roblox session. The portrait changes in this client; your public account picture stays unchanged.',
                   style='PanelMuted.TLabel', wraplength=780).pack(anchor='w')
 
     def _save_balance(self):
@@ -676,9 +772,9 @@ class XmodzDesktop(tk.Tk):
         if not messagebox.askokcancel('Start local preview',
                 'This restarts the selected Roblox Player and enables local purchase/avatar simulation. Continue?'):
             return
-        script = ROOT / 'start_currency_edit.ps1'
+        script = ROOT / 'start_local_preview.ps1'
         command = ['powershell.exe', '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
-                   '-File', str(script), '-SimulateInventory']
+                   '-File', str(script)]
         try:
             subprocess.Popen(command, cwd=ROOT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             messagebox.showinfo('Preview starting', 'Approve the requested Windows prompt if shown. The helper may restart Roblox.')

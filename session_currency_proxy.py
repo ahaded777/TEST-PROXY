@@ -250,6 +250,12 @@ def local_purchase_response(session, path, raw):
     except (ValueError,UnicodeError):
         fields={}
     inventory=getattr(session,'inventory',None)
+    native_wallet=getattr(session,'native_wallet',None)
+    if (inventory and native_wallet is not None and
+            (native_wallet.wallet_user is None or
+             native_wallet.wallet_user != inventory.data.get('activeUserId'))):
+        return 409, {'simulation':True,'purchased':False,'success':False,
+            'reason':'LocalAccountNotReady','errorMessage':'Waiting for the current authenticated account. No Roblox purchase was sent.'}
     result=mock_payload(path, fields if isinstance(fields,dict) else {}, inventory)
     snapshot=None
     if inventory:
@@ -412,6 +418,7 @@ class HTTP1:
                 self.path = self.target.split('?')[0]
                 method = event.method.decode('ascii')
                 self.method=method
+                local_headshots.observe_avatar_request(self.session,self.target,method,[(k.decode(),v.decode()) for k,v in event.headers])
                 inventory = getattr(self.session, 'inventory', None)
                 self.theme_mock=False
                 self.theme_candidate=bool(inventory and self.session.edit and method=='POST'
@@ -679,6 +686,7 @@ class HTTP2:
                                              dict(headers).get(':status'),headers,b'')
                     if client:
                         path = dict(headers).get(":path", "")
+                        local_headshots.observe_avatar_request(self.session,path,dict(headers).get(':method','GET'),headers)
                         avatar_asset_capture.capture_request(self.session,path,headers)
                         print(f"[REQUEST] {path.split('?')[0]}", flush=True)
                         if self.session.simulate_purchases or (self.session.edit and getattr(self.session,'inventory',None)):
@@ -916,23 +924,45 @@ class Relay:
         self.simulate_purchases = args.simulate_purchases
         self.capture_purchases = args.capture_purchases
         self.inventory = LocalInventory(diagnostics_root() / 'local-inventory.json') if args.simulate_inventory or getattr(args,'observe_avatar',False) else None
-        if self.inventory and args.simulate_purchases and args.balance is not None:
-            self.inventory.set_preview_balance(args.balance)
+        self.wallet_user = None
+        self.wallet_prepared_users = set()
+        if self.inventory and args.simulate_purchases:
+            # Never initialize from a cached identity belonging to an old relay.
+            self.balance_display.on_identity = self.prepare_native_wallet
         self.sessions = {}
         self.capture_avatar_assets = getattr(args,'capture_avatar_assets',False)
         self.clothing_preview=(ClothingPreview(diagnostics_root(),avatar_asset_capture.RESOLVED_LOCATIONS)
                                if getattr(args,'local_clothing_preview',False) else None)
         avatar_asset_capture.NEED_RESOURCE_LOCATIONS=self.clothing_preview is not None
+        avatar_asset_capture.PORTRAIT_ONLY=getattr(args,'headshot_assets_only',False)
         self.game_capture = GameCapture(diagnostics_root() / 'game-udp') if getattr(args, 'capture_game_udp', False) else None
         self.game_skins=GameSkinRelay() if getattr(args,'local_game_skins',False) else None
         self.webview_task=None
         self.webview_pids=set()
         self.connection_processes={}
 
+    def prepare_native_wallet(self, user_id):
+        self.wallet_user = None
+        if user_id is None:
+            return
+        from xmodz_services import XmodzLocalService
+        try:
+            service = XmodzLocalService(inventory_path=self.inventory.path)
+            service.link_local_spending_balance(observed_user_id=user_id)
+            if self.balance is not None and user_id not in self.wallet_prepared_users:
+                service.set_custom_robux_display(True, self.balance, 'wallet')
+            with self.inventory._lock:
+                self.inventory._sync_state()
+            self.wallet_prepared_users.add(user_id)
+            self.wallet_user = user_id
+            print('[LOCAL WALLET READY] Current authenticated account linked; balance_source=wallet; local simulation only', flush=True)
+        except (OSError, ValueError):
+            print('[LOCAL WALLET UNAVAILABLE] Local purchases remain blocked; check wallet configuration', flush=True)
+
     async def running(self):
         if self.edit and self.inventory:local_headshots.start_worker()
         self.webview_task=asyncio.create_task(self.watch_webviews())
-        print(f"[READY] Session-key relay; edit={self.edit}; mock_purchases={self.simulate_purchases}; capture_purchases={self.capture_purchases}",flush=True)
+        print(f"[READY] Session-key relay; edit={self.edit}; mock_purchases={self.simulate_purchases}; capture_purchases={self.capture_purchases}; local_inventory={self.inventory is not None}; balance_source={self.balance_display.settings.read().get('source', 'fixed')}; asset_capture={getattr(self,'capture_avatar_assets',False)}",flush=True)
 
     def done(self):
         if self.webview_task:self.webview_task.cancel()
@@ -975,8 +1005,10 @@ class Relay:
         if self.simulate_purchases or self.capture_purchases or self.inventory:
             hosts.add("apis.roblox.com")
         if self.inventory:
-            hosts.update({'inventory.roblox.com', 'catalog.roblox.com', 'users.roblox.com', 'avatar.roblox.com', 'thumbnails.roblox.com'})
-        asset_host=bool(hello and self.capture_avatar_assets and hello.sni in ('assetdelivery.roblox.com','assetgame.roblox.com'))
+            hosts.update({'inventory.roblox.com', 'catalog.roblox.com', 'users.roblox.com', 'avatar.roblox.com'})
+            if local_headshots.enabled():hosts.add('thumbnails.roblox.com')
+        collect_assets=self.capture_avatar_assets and (not avatar_asset_capture.PORTRAIT_ONLY or not local_headshots.ready())
+        asset_host=bool(hello and collect_assets and hello.sni in ('assetdelivery.roblox.com','assetgame.roblox.com'))
         page_host=bool(hello and cosmetic_preview.enabled() and hello.sni in cosmetic_preview.HOSTS)
         # Embedded-browser traffic is only handled for the HTML frontend. API,
         # billing, eligibility and unrelated hosts retain their original bytes.
@@ -992,6 +1024,7 @@ class Relay:
                             None if asset_host or page_host else self.inventory)
             session.page_preview=page_host
             session.balance_display = getattr(self, 'balance_display', None)
+            session.native_wallet = self if self.inventory and self.simulate_purchases else None
             session.capture_avatar_assets=asset_host
             session.clothing_preview=getattr(self,'clothing_preview',None) if asset_host else None
             self.sessions[data.context.client.id]=session
@@ -1024,7 +1057,10 @@ class Relay:
     def udp_message(self, flow):
         if flow.messages and (self.game_capture or self.game_skins):
             try:
-                if self.game_capture:self.game_capture.record(flow, flow.messages[-1])
+                if self.game_capture:
+                    peer=getattr(flow.client_conn,'peername',None)
+                    process=getattr(self,'connection_processes',{}).get(('udp',tuple(peer)),{}) if peer else {}
+                    self.game_capture.record(flow, flow.messages[-1], process_id=process.get('pid'))
                 if self.game_skins:
                     message=flow.messages[-1]
                     message.content=self.game_skins.process(flow,message)
@@ -1071,6 +1107,26 @@ async def main(args):
         LocalRedirectorInstance.redirector_handle_stream=original_handler
 
 
+def configure_simulation_modes(args):
+    args.headshot_assets_only=False
+    if args.local_game_skins:
+        args.simulate_inventory=True
+        args.capture_game_udp=True
+        args.capture_avatar_assets=True
+    if args.local_clothing_preview:
+        args.simulate_inventory=True
+        args.capture_avatar_assets=True
+    if args.simulate_inventory:
+        # Native inventory/equip uses the client's normal asset downloads.
+        # Extra model collection is needed only for explicit rendering tools.
+        if local_headshots.enabled() and not local_headshots.bust_enabled():
+            args.headshot_assets_only=not args.capture_avatar_assets
+            args.capture_avatar_assets=True
+        args.simulate_purchases=True
+    if args.simulate_purchases:args.edit=True
+    return args
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--keys", default=str(diagnostics_root() / 'roblox-tls.keys'))
@@ -1092,16 +1148,7 @@ if __name__ == "__main__":
         parser.error('--capture-purchases cannot be combined with response editing or mock purchases')
     if args.observe_avatar and (args.edit or args.simulate_purchases or args.simulate_inventory or args.local_game_skins or args.local_clothing_preview):
         parser.error('--observe-avatar cannot be combined with response editing or simulation')
-    if args.local_game_skins:
-        args.simulate_inventory=True
-        args.capture_game_udp=True
-        args.capture_avatar_assets=True
-    if args.local_clothing_preview:args.simulate_inventory=True
-    if args.simulate_inventory:
-        args.capture_avatar_assets=True
-        args.simulate_purchases = True
-    if args.simulate_purchases:
-        args.edit = True
+    configure_simulation_modes(args)
     import logging
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     asyncio.run(main(args))

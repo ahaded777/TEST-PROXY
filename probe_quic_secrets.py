@@ -5,7 +5,6 @@ import json
 import time
 import struct
 import sys
-from collections import Counter
 from ctypes import wintypes
 from pathlib import Path
 from aioquic.quic.crypto import CryptoPair
@@ -13,6 +12,24 @@ from aioquic.tls import CipherSuite
 from inspect_game_udp import ROOT
 from probe_game_session import MBI
 from quic_counter_seed import starting_counter
+from udp_capture import dominant_peer, GameCapture
+
+
+def application_samples(rows, metadata):
+    """Select the same captured peer for native and synthetic RUPP envelopes."""
+    peer = dominant_peer(metadata)
+    samples = {}
+    for line, meta in zip(rows, metadata):
+        raw = bytes.fromhex(line)
+        offset = GameCapture.quic_offset(raw)
+        if offset is None or tuple(meta.get('peer', ())) != peer:
+            continue
+        body = raw[offset:]
+        if not body[0] & 128:
+            samples.setdefault(meta['from_client'], body)
+    if not {True, False} <= samples.keys():
+        raise ValueError('Waiting for game application traffic in both directions')
+    return samples
 
 
 def probe(pid, seconds=55, radius=32768,capture_dir=None):
@@ -21,16 +38,11 @@ def probe(pid, seconds=55, radius=32768,capture_dir=None):
     random=bytes.fromhex(session['client_random'])
     rows=(capture/'packets.hex').read_text().splitlines()
     metadata=[json.loads(x) for x in (capture/'metadata.jsonl').read_text().splitlines()]
-    peers=Counter(tuple(x['peer']) for x in metadata if not x.get('synthetic_wrapper',False))
-    peer=peers.most_common(1)[0][0]
-    samples={}
-    for line,meta in zip(rows,metadata):
-        raw=bytes.fromhex(line)
-        body=raw[raw[3]:]
-        if tuple(meta['peer'])==peer and not body[0]&128:
-            samples.setdefault(meta['from_client'],body)
-    if not {True,False}<=samples.keys():
-        raise ValueError('Waiting for game application traffic in both directions')
+    captured_pids={row['player_pid'] for row in metadata
+                   if type(row.get('player_pid')) is int and row['player_pid']>0}
+    if captured_pids and captured_pids!={pid}:
+        raise ValueError('Capture process does not match the requested Player PID; memory was not inspected')
+    samples=application_samples(rows,metadata)
     if sys.platform!='win32':
         raise RuntimeError('This memory-inspection tool requires Windows. On macOS use normally emitted same-session key logs and offline decoding.')
     kernel=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -170,5 +182,10 @@ def probe(pid, seconds=55, radius=32768,capture_dir=None):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pid',type=int)
+    parser.add_argument('--capture', type=Path, required=True,
+                        help='Fresh capture belonging to this exact Player session')
+    parser.add_argument('--seconds', type=float, default=55)
     args=parser.parse_args()
-    print(json.dumps(probe(args.pid),indent=2))
+    if not 0 < args.seconds <= 60:
+        parser.error('--seconds must be in (0, 60]')
+    print(json.dumps(probe(args.pid, seconds=args.seconds, capture_dir=args.capture),indent=2))

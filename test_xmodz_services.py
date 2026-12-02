@@ -179,7 +179,7 @@ class XmodzLocalServiceTests(unittest.TestCase):
             self.assertFalse(self.service.local_headshot_preview_enabled())
             self.assertTrue(self.service.set_local_headshot_preview(True))
             self.assertEqual(json.loads(config.read_text(encoding='utf-8')),
-                {'customNote':'keep','enabled':True})
+                {'customNote':'keep','enabled':True,'framing':'bust'})
             wake.assert_called_once_with()
             start.assert_called_once_with()
             self.assertFalse(self.service.set_local_headshot_preview(False))

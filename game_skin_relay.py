@@ -98,6 +98,12 @@ class GameSkinRelay:
         except FileNotFoundError:return False
         if mtime==self.mtime:return bool(self.plan and self.plan.get('enabled'))
         plan=json.loads(self.path.read_text())
+        if plan.get('execution_scope') == 'offline_current_layout_inspection':
+            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.expected={}
+            self.sent=False;self.identity=None;self.batch_index=0
+            self.status('offline_inspection_blocked',appearance_verified=False,
+                reason='Unverified replication candidates cannot be loaded as a live appearance plan')
+            return False
         if plan.get('execution_scope') in ('offline_body_preview','offline_full_avatar_graph') or plan.get('added_body_parts') or plan.get('body_preview'):
             self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.sent=False;self.identity=None
             self.status('body_preview_blocked',appearance_verified=False,

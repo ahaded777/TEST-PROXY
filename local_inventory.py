@@ -173,7 +173,7 @@ class LocalInventory:
                 or 'profile-platform-api/v1/profiles/get' in target
                 or 'user-profile-api/v1/user/profiles/get-profiles' in target
                 or host == 'avatar.roblox.com' and '/avatar-fetch' in target
-                or host == 'thumbnails.roblox.com'
+                or host == 'thumbnails.roblox.com' and local_headshots.enabled()
                 or 'marketplace-items/' in target and '/details' in target
                 or host == 'catalog.roblox.com' and '/catalog/items' in target and '/details' in target
                 or host == 'catalog.roblox.com' and bool(re.fullmatch(r'/v1/bundles/\d+/details',urlsplit(target).path))
@@ -566,8 +566,9 @@ class LocalInventory:
                 'items':copy.deepcopy(value.get('items',[]))}
             for field in ('price','priceInRobux','lowestPrice','expectedPrice'):
                 if field in value:meta[field]=copy.deepcopy(value[field])
-            self.data['metadata'][cid]=meta
-            self.save()
+            if self.data['metadata'].get(cid)!=meta:
+                self.data['metadata'][cid]=meta
+                self.save()
         if self.startup_notice_route(host,target):
             self.path.parent.mkdir(parents=True,exist_ok=True)
             (self.path.parent/'startup-notice-sample.json').write_text(json.dumps(value,indent=2),encoding='utf8')
@@ -587,8 +588,10 @@ class LocalInventory:
             uid = self.avatar_user(target)
             if uid:
                 baseline=value if isinstance(value.get('avatarModel'),dict) else {'avatarModel':value}
-                self.data.setdefault('avatarBaselines', {})[str(uid)] = copy.deepcopy(baseline)
-                changed = True
+                baselines=self.data.setdefault('avatarBaselines', {})
+                if baselines.get(str(uid))!=baseline:
+                    baselines[str(uid)] = copy.deepcopy(baseline)
+                    changed = True
         if '/avatar-inventory' in target or 'marketplace-items/' in target and '/details' in target:
             name = 'avatar-inventory-sample.json' if '/avatar-inventory' in target else 'item-details-sample.json'
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -619,10 +622,12 @@ class LocalInventory:
                 if asset and type_id and not is_bundle and (host=='catalog.roblox.com' or self.inventory_route(host,target)):
                     key=str(cid or 'local-asset-'+str(asset))
                     previous=self.data['metadata'].get(key,{})
-                    self.data['metadata'][key]={**previous,'id':asset,'assetTypeId':type_id,'itemType':'Asset',
+                    typed_meta={**previous,'id':asset,'assetTypeId':type_id,'itemType':'Asset',
                         'name':node.get('name',node.get('itemName',previous.get('name',f'Item {asset}'))),
                         'collectibleItemId':key}
-                    changed=True
+                    if previous!=typed_meta:
+                        self.data['metadata'][key]=typed_meta
+                        changed=True
                 if cid and asset:
                     old = self.data['metadata'].get(str(cid), {})
                     raw_type = item.get('assetTypeId', item.get('assetType'))

@@ -53,7 +53,7 @@ class GameCapture:
                 return None
         return offset
 
-    def record(self, flow, message):
+    def record(self, flow, message, process_id=None):
         # DNS transaction IDs can look like QUIC fixed bits. They are not game
         # captures and must retain the proxy's normal DNS handling.
         if flow.server_conn.address and flow.server_conn.address[1] in (53,5353):return
@@ -70,11 +70,12 @@ class GameCapture:
                 self.sessions[flow_id]=child
                 (child.root/'game-session-marker.json').write_text(json.dumps({'flow_id':flow_id,
                     'peer':flow.server_conn.address,'game_session':False,'replication_verified':False,
+                    'player_pid':process_id if type(process_id) is int and process_id>0 else None,
                     'transport_envelope':'rupp' if offset else 'direct_quic'},indent=2))
                 if len(self.sessions)>8:self.sessions.pop(next(iter(self.sessions)))
                 print('[GAME CAPTURE] New QUIC candidate; game replication not verified',flush=True)
         if not self.session_only and flow_id in self.sessions:
-            self.sessions[flow_id].record(flow,message)
+            self.sessions[flow_id].record(flow,message,process_id=process_id)
             return
         if not self.session_only and self.sessions:
             return
@@ -97,6 +98,7 @@ class GameCapture:
                 with (self.root / 'metadata.jsonl').open('a', encoding='utf-8') as output:
                     output.write(json.dumps({'index': self.count, 'from_client': message.from_client,
                                              'peer': flow.server_conn.address,
+                                             'player_pid':process_id if type(process_id) is int and process_id>0 else None,
                                              'synthetic_wrapper': original_offset==0,
                                              'timestamp': message.timestamp, 'length': len(payload)}) + '\n')
                 self.count += 1

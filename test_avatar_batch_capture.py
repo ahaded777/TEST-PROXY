@@ -1,13 +1,30 @@
 import json
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from PIL import Image
 import capture_avatar_assets as capture
 
 
 class BatchCaptureTests(unittest.TestCase):
+    def test_resource_cache_preserves_higher_resolution_image_and_atomic_writes(self):
+        def png(size,color):
+            stream=io.BytesIO();Image.new('RGBA',(size,size),color).save(stream,format='PNG')
+            return stream.getvalue()
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'texture.bin'
+            high=png(16,'red');low=png(4,'blue')
+            self.assertTrue(capture.store_resource(path,high))
+            self.assertFalse(capture.store_resource(path,low))
+            self.assertEqual(path.read_bytes(),high)
+            larger=png(32,'green')
+            self.assertTrue(capture.store_resource(path,larger))
+            self.assertEqual(path.read_bytes(),larger)
+            self.assertEqual([p.name for p in path.parent.iterdir()],['texture.bin'])
+
     def test_older_short_asset_ids_and_version_aliases_are_matched_by_route(self):
         with patch.object(capture,'TARGETS',{12345}),patch.object(capture,'ALIASES',{67890:12345}):
             for path in ('/v1/asset/?id=12345','/v2/assetId/12345',

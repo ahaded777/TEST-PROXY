@@ -116,10 +116,11 @@ def interested(host, target, method='GET'):
 
 
 class BalanceDisplay:
-    def __init__(self, settings=None, evidence_dir=None):
+    def __init__(self, settings=None, evidence_dir=None, on_identity=None):
         self.settings = settings or DisplaySettings()
         self.evidence_dir = Path(evidence_dir or diagnostics_root() / 'robux-display')
         self.user_id = None  # Never infer the active account from a balance lookup.
+        self.on_identity = on_identity
 
     def process(self, host, target, method, status, headers, body, editable=True):
         """Return original bytes unless a supported successful balance read changes."""
@@ -141,6 +142,8 @@ class BalanceDisplay:
                         'source': 'users.roblox.com authenticated response', 'relayPid': os.getpid()})
                 except OSError:
                     LOG.warning('[ROBUX DISPLAY] Could not save observed account identity')
+            if self.on_identity is not None:
+                self.on_identity(self.user_id)
             return body
         config = self.settings.read()  # Reload across processes, including existing TLS connections.
         reason = config.get('error') or 'disabled'

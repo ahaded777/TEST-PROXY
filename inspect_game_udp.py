@@ -11,7 +11,8 @@ from xmodz_paths import diagnostics_root, project_root
 
 def _data_root():
     return diagnostics_root() if ROOT.resolve() == project_root() else ROOT / 'diagnostics'
-sys.path.insert(0, str(_data_root()/'udp-research/decoder/python'))
+from decoder_sources import activate_decoder
+activate_decoder('legacy_decoder')
 from rbxraknet.framing import parse
 
 

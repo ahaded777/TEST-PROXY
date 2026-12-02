@@ -9,6 +9,9 @@ import urllib.error
 import importlib
 import sys
 import time
+import os
+import struct
+import tempfile
 from pathlib import Path
 
 TARGETS={70628516537542,108400620530298}
@@ -27,11 +30,52 @@ RETRY_AFTER={}
 AUTH_CONTEXT=None
 RESOLVED_LOCATIONS={}
 NEED_RESOURCE_LOCATIONS=False
+PORTRAIT_ONLY=False
+_TARGET_SIGNATURE=None
+_TARGET_REFRESH_LOCK=threading.Lock()
+_RESOURCE_WRITE_LOCK=threading.Lock()
 
 
 class SameOriginOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
         return None
+
+
+def store_resource(path,data):
+    """Keep the best captured image and publish complete cache files atomically."""
+    with _RESOURCE_WRITE_LOCK:
+        return _store_resource(path,data)
+
+
+def _store_resource(path,data):
+    from PIL import Image
+    def quality(source):
+        if isinstance(source,bytes):
+            header=source[:64]
+        else:
+            with source.open('rb') as stream:header=stream.read(64)
+        if header.startswith(b'\x89PNG') and len(header)>=24:
+            width,height=struct.unpack_from('>II',header,16);return width*height,3
+        if header.startswith(b'\xabKTX 20\xbb') and len(header)>=28:
+            width,height=struct.unpack_from('<II',header,20);return width*height,1
+        if header.startswith(b'\xff\xd8'):
+            import io
+            with Image.open(io.BytesIO(source) if isinstance(source,bytes) else source) as image:
+                return image.width*image.height,2
+        return None
+    path=Path(path);incoming=quality(data)
+    try:existing=quality(path)
+    except (OSError,ValueError):existing=None
+    if existing and incoming and existing>=incoming:return False
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary=None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent,prefix=path.name+'.',delete=False) as stream:
+            temporary=Path(stream.name);stream.write(data)
+        os.replace(temporary,path)
+    finally:
+        if temporary is not None:temporary.unlink(missing_ok=True)
+    return True
 
 
 def capture_request(session,path,headers):
@@ -42,6 +86,9 @@ def capture_request(session,path,headers):
     """
     global LAST_SESSION,LAST_HEADERS,WATCH_STARTED,AUTH_CONTEXT
     if not getattr(session,'capture_avatar_assets',False): return
+    if PORTRAIT_ONLY:
+        import local_headshots
+        if local_headshots.ready():return
     if session.host!='assetdelivery.roblox.com': return
     ROOT.mkdir(exist_ok=True,parents=True)
     (ROOT/'request-header-names.json').write_text(json.dumps(sorted({k.lower() for k,v in headers})))
@@ -105,24 +152,50 @@ def capture_request(session,path,headers):
 
 
 def refresh_targets():
+    """Reparse models only when the selection or cached rendering inputs change."""
+    global _TARGET_SIGNATURE
+    with _TARGET_REFRESH_LOCK:
+        try:
+            def stamp(path):
+                info=path.stat()
+                return info.st_mtime_ns,info.st_size
+            state=ROOT.parent/'local-inventory.json'
+            resources=ROOT.parent/'headshot-render/resources'
+            signature=(str(ROOT.resolve()),stamp(state),
+                tuple(sorted((p.name,stamp(p)) for p in ROOT.glob('*.rbxm'))),
+                stamp(resources) if resources.exists() else None,
+                NEED_RESOURCE_LOCATIONS,PORTRAIT_ONLY,frozenset(RESOLVED_LOCATIONS))
+        except OSError:
+            return
+        if signature==_TARGET_SIGNATURE:return
+        if _refresh_targets():_TARGET_SIGNATURE=signature
+
+
+def _refresh_targets():
     global CURRENT_TARGETS,RENDER_TARGETS
     try:
         state=json.loads((ROOT.parent/'local-inventory.json').read_text())
         avatar=state['localAvatars'][str(state['activeUserId'])]
+        portrait_kinds=(17,79,8,41,42,43,57,58)
         CURRENT_TARGETS={int(item['id']) for item in avatar['assets']
-                        if item.get('assetType',{}).get('id') not in (48,49,50,51,52,53,54,55,61,78)}
+                        if (item.get('assetType',{}).get('id') in portrait_kinds if PORTRAIT_ONLY else
+                            item.get('assetType',{}).get('id') not in (48,49,50,51,52,53,54,55,61,78))}
+        if PORTRAIT_ONLY and any(a.get('assetType',{}).get('id')==43 for a in avatar['assets']):
+            # Only the torso model's joint metadata is needed; no body textures.
+            CURRENT_TARGETS.update(int(a['id']) for a in avatar['assets'] if a.get('assetType',{}).get('id')==27)
         # Compare the active account's real and selected clothing/hair models.
         # These reads use the same normal authorization as selected models.
         baseline=state.get('avatarBaselines',{}).get(str(state['activeUserId']),{}).get('avatarModel',{})
-        CURRENT_TARGETS.update(int(item['id']) for item in baseline.get('assets',[])
-                              if item.get('assetType',{}).get('id') in (11,12,41))
+        if not PORTRAIT_ONLY:
+            CURRENT_TARGETS.update(int(item['id']) for item in baseline.get('assets',[])
+                                  if item.get('assetType',{}).get('id') in (11,12,41))
         TARGETS.update(CURRENT_TARGETS)
         # Read dependencies of selected head/accessory and clothing models. These
         # are rendering inputs, not new account or entitlement requests.
         render=set()
         from read_avatar_model import read_model
         for item in avatar['assets']:
-            if item.get('assetType',{}).get('id') not in (17,79,8,41,42,57,58,11,12):continue
+            if item.get('assetType',{}).get('id') not in (portrait_kinds if PORTRAIT_ONLY else portrait_kinds+(11,12)):continue
             model=ROOT/f'{item["id"]}.rbxm'
             if not model.exists():continue
             try:instances=read_model(model)
@@ -142,8 +215,9 @@ def refresh_targets():
         for item in avatar['assets']:
             if item.get('currentVersionId'):
                 ALIASES[int(item['currentVersionId'])]=int(item['id'])
+        return True
     except (OSError,ValueError,KeyError,TypeError):
-        pass
+        return False
 
 
 def target_id(host,path):
@@ -162,9 +236,12 @@ def target_id(host,path):
 
 def capture(session,path,status,headers,body,request_body=b''):
     if not getattr(session,'capture_avatar_assets',False): return
+    if PORTRAIT_ONLY:
+        import local_headshots
+        if local_headshots.ready():return
     if Path(__file__).stat().st_mtime_ns!=LOADED_MTIME:
         live={name:globals()[name] for name in ('LAST_SESSION','LAST_HEADERS','WATCH_STARTED','AUTH_CONTEXT',
-                                                'RESOLVED_LOCATIONS','NEED_RESOURCE_LOCATIONS')}
+                                                'RESOLVED_LOCATIONS','NEED_RESOURCE_LOCATIONS','PORTRAIT_ONLY')}
         module=importlib.reload(sys.modules[__name__])
         for name,value in live.items():setattr(module,name,value)
         return module.capture(session,path,status,headers,body,request_body)
@@ -235,11 +312,11 @@ def capture(session,path,status,headers,body,request_body=b''):
             pass
         return
     if status in (200,'200'):
-        if asset in RENDER_TARGETS and plain.startswith((b'version ',b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff')):
+        if asset in RENDER_TARGETS and plain.startswith((b'version ',b'\x89PNG\r\n\x1a\n',b'\xff\xd8\xff',b'\xabKTX 20\xbb')):
             destination=ROOT.parent/'headshot-render/resources'
             destination.mkdir(parents=True,exist_ok=True)
-            (destination/f'{asset}.bin').write_bytes(plain)
-            print(f'[LOCAL HEADSHOT INPUT] Saved selected rendering resource {asset}',flush=True)
+            if store_resource(destination/f'{asset}.bin',plain):
+                print(f'[LOCAL HEADSHOT INPUT] Saved selected rendering resource {asset}',flush=True)
             return
         if plain.startswith(b'<roblox'):
             (ROOT/f'{asset}.rbxm').write_bytes(plain)
@@ -279,7 +356,7 @@ def capture(session,path,status,headers,body,request_body=b''):
             if 32<len(data)<=32*1024*1024 and asset in RENDER_TARGETS and not data.lstrip().startswith((b'{',b'<')):
                 destination=ROOT.parent/'headshot-render/resources'
                 destination.mkdir(parents=True,exist_ok=True)
-                (destination/f'{asset}.bin').write_bytes(data)
+                if not store_resource(destination/f'{asset}.bin',data):return
                 (destination/f'{asset}-format.json').write_text(json.dumps({'asset_id':asset,
                     'bytes':len(data),'prefix_hex':data[:16].hex()},indent=2))
                 print(f'[LOCAL HEADSHOT INPUT] Saved selected rendering resource {asset}',flush=True)

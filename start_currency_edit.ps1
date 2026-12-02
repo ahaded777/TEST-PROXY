@@ -1,4 +1,4 @@
-param([ValidateRange(0,2000000000)][int]$Balance, [switch]$SimulatePurchases, [switch]$SimulateInventory, [switch]$CaptureGameUdp, [switch]$CaptureAvatarAssets, [switch]$LocalGameSkins, [switch]$ObserveAvatar, [switch]$RelayOnly, [string]$PlayerPath)
+param([ValidateRange(0,2000000000)][int]$Balance, [switch]$SimulatePurchases, [switch]$SimulateInventory, [switch]$CaptureGameUdp, [switch]$CaptureAvatarAssets, [switch]$LocalGameSkins, [switch]$ObserveAvatar, [switch]$RelayOnly, [string]$PlayerPath, [string]$PythonPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'resolve_roblox_player.ps1')
 if ($ObserveAvatar -and ($LocalGameSkins -or $SimulateInventory -or $SimulatePurchases)) {
@@ -16,6 +16,10 @@ $pidFile = Join-Path $PSScriptRoot 'session-relay.pid'
 $watcherPidFile = Join-Path $PSScriptRoot 'game-skins-watcher.pid'
 $venvPython = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 $pythonExe = if (Test-Path -LiteralPath $venvPython) { $venvPython } else { (python -c 'import sys; print(sys.executable)').Trim() }
+if (-not [string]::IsNullOrWhiteSpace($PythonPath)) {
+    if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) { throw "Python executable not found: $PythonPath" }
+    $pythonExe = [IO.Path]::GetFullPath($PythonPath)
+}
 
 $relayArgs = @('-u','session_currency_proxy.py')
 if ($ObserveAvatar) { $relayArgs += '--observe-avatar' }
@@ -64,6 +68,7 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 # Elevate only the redirect relay. Keep Roblox in the normal user session so
 # its embedded WebView inherits SSLKEYLOGFILE and browser arguments.
 $relayOnlyCommand = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -RelayOnly -PlayerPath "' + $PlayerPath + '"'
+if (-not [string]::IsNullOrWhiteSpace($PythonPath)) { $relayOnlyCommand += ' -PythonPath "' + $pythonExe + '"' }
 if ($PSBoundParameters.ContainsKey('Balance')) { $relayOnlyCommand += ' -Balance ' + $Balance }
 if ($SimulatePurchases) { $relayOnlyCommand += ' -SimulatePurchases' }
 if ($SimulateInventory) { $relayOnlyCommand += ' -SimulateInventory' }

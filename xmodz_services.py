@@ -67,8 +67,10 @@ class XmodzLocalService:
             self.set_preview_balance(amount)
         return self.robux_display.apply(enabled, amount, source)
 
-    def link_local_spending_balance(self):
+    def link_local_spending_balance(self, observed_user_id=None):
         """One-time initialization from the saved display; never refill a spent wallet."""
+        if observed_user_id is not None and (type(observed_user_id) is not int or observed_user_id <= 0):
+            raise ValueError('The observed account ID must be a positive integer.')
         from local_inventory import state_lock
         with state_lock(self.inventory_path):
             try:
@@ -90,6 +92,8 @@ class XmodzLocalService:
             if (type(observed_uid) is int and observed_uid > 0
                     and identity.get('source') == 'users.roblox.com authenticated response'):
                 self.inventory.data['activeUserId'] = observed_uid
+            if observed_user_id is not None:
+                self.inventory.data['activeUserId'] = observed_user_id
             self.require_user()
             config = self.robux_display.read()
             if config.get('error'):
@@ -209,6 +213,7 @@ class XmodzLocalService:
         if not isinstance(value, dict):
             value = {}
         value['enabled'] = enabled
+        if enabled:value.setdefault('framing','bust')
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
         try:
@@ -474,6 +479,20 @@ class XmodzLocalService:
         model = self.avatar()
         model['playerAvatarType'] = rig
         return self._save_avatar(model)
+
+    def outfit_handoff(self, refresh_platform=False):
+        """Compare existing selection without saving or changing relay state."""
+        import outfit_handoff
+        state = outfit_handoff.read_state(self.inventory_path)
+        observation = (outfit_handoff.fetch_platform_avatar(state.get('activeUserId'))
+                       if refresh_platform else None)
+        # Read again after network I/O; the user may have switched accounts.
+        state = outfit_handoff.read_state(self.inventory_path)
+        return outfit_handoff.build_report(state, observation)
+
+    def export_outfit_handoff(self, path, report):
+        import outfit_handoff
+        return outfit_handoff.write_report(path, report, self.inventory_path)
 
     def export_avatar(self, path):
         self.require_user()

@@ -34,10 +34,12 @@ def arguments(**changes):
 
 
 class LauncherTests(unittest.TestCase):
-    def test_inventory_simulation_captures_selected_models_for_game_preparation(self):
+    def test_inventory_simulation_keeps_optional_model_capture_disabled(self):
         command=launcher.relay_command(arguments(simulate_inventory=True))
-        self.assertIn('--capture-avatar-assets',command)
+        self.assertNotIn('--capture-avatar-assets',command)
         self.assertNotIn('--local-game-skins',command)
+        explicit=launcher.relay_command(arguments(simulate_inventory=True,capture_avatar_assets=True))
+        self.assertIn('--capture-avatar-assets',explicit)
 
     def test_mac_launch_uses_scoped_environment_and_returns_real_player(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -171,6 +173,7 @@ class LauncherTests(unittest.TestCase):
         relay = object.__new__(Relay)
         relay.edit = relay.simulate_purchases = relay.capture_purchases = False
         relay.inventory = None
+        relay.balance_display = SimpleNamespace(settings=SimpleNamespace(read=lambda: {}))
         async def verify():
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 await relay.running()
