@@ -233,14 +233,15 @@ print("OWNED_OUTFIT_PERSISTENT_STOPPED "..http:JSONEncode({httpSettingRestored=h
 class StudioWorker:
     def __init__(self, target, bridge, root):
         self.process = None
-        self.output = Path(root)/'diagnostics/owned-game-sync/persistent'
+        self.target = dict(target)
+        self.output = sync.data_root(root)/'owned-game-sync/persistent'
         self.output.mkdir(parents=True, exist_ok=True, mode=0o700); self.output.chmod(0o700)
         self.script = self.output/'PersistentSyncCLI.luau'
         self.script.write_text(worker_source(target, bridge)); self.script.chmod(0o600)
         command = sync.studio_command(root, target, self.script.resolve(), (self.output/'studio-output.log').resolve())
         with (self.output/'studio-stdout.log').open('w') as stdout, (self.output/'studio-stderr.log').open('w') as stderr:
             self.process = subprocess.Popen(command, cwd=root, stdout=stdout, stderr=stderr,
-                                            stdin=subprocess.DEVNULL, start_new_session=True)
+                                            stdin=subprocess.DEVNULL, **sync.studio_process_options())
         publish(self.output/'job.json', {'pid': self.process.pid, 'mode': 'persistent'})
 
     def close(self):
@@ -259,14 +260,16 @@ class StudioWorker:
 def editor_open(target):
     """Avoid repeatedly reopening a cloud session while its owner edits it."""
     for process in psutil.process_iter(['name']):
-        if process.info['name']!='RobloxStudio':
+        if str(process.info['name']).lower() not in ('robloxstudio','robloxstudiobeta.exe'):
             continue
         try:
             args=process.cmdline()
-            if '--task' not in args:
+            lowered=[arg.lower() for arg in args]
+            if '--task' not in lowered:
                 return True
-            task=args[args.index('--task')+1]
-            if task=='EditPlace' and '--placeId' in args and args[args.index('--placeId')+1]==str(target['placeId']):
+            task=lowered[lowered.index('--task')+1]
+            if task in ('editplace','editfile'):
+                # Any interactive editor is preserved rather than reused as a worker.
                 return True
         except (psutil.NoSuchProcess,psutil.AccessDenied,IndexError):
             continue
@@ -279,14 +282,19 @@ def watch(root=sync.ROOT, debounce=.25):
     sync.status(root,'waiting_for_selection',worker_mode='persistent')
     try:
         while True:
+            if sync.stop_requested(root):
+                break
             now=time.monotonic()
             try:
                 target,config=sync.selection(root);fingerprint=config['fingerprint']
+                if worker and worker.target != target:
+                    bridge.close(); worker.close()
+                    bridge=Bridge(); worker=None; offered=None
                 if fingerprint!=pending:
                     pending=fingerprint;stable_since=now
                 for receipt,value in bridge.take_receipts():
-                    publish(root/'diagnostics/owned-game-sync/last-verified-selection.json',value)
-                    publish(root/'diagnostics/owned-game-sync/persistent/last-receipt.json',receipt)
+                    publish(sync.data_root(root)/'owned-game-sync/last-verified-selection.json',value)
+                    publish(sync.data_root(root)/'owned-game-sync/persistent/last-receipt.json',receipt)
                     if value['fingerprint']==fingerprint:
                         sync.status(root,'stored',worker_mode='persistent',fingerprint=fingerprint,
                                     revision=receipt['revision'],selected_asset_count=config['selectedAssetCount'],
@@ -307,7 +315,7 @@ def watch(root=sync.ROOT, debounce=.25):
                         sync.status(root,'uploading',worker_mode='persistent',fingerprint=fingerprint,revision=revision,
                                     selected_asset_count=config['selectedAssetCount'])
                 if now-last_heartbeat>=5:
-                    path=root/'diagnostics/owned-game-sync/status.json'
+                    path=sync.data_root(root)/'owned-game-sync/status.json'
                     state=json.loads(path.read_text());state['observed_at']=time.time();publish(path,state);last_heartbeat=now
             except (ValueError,OSError,RuntimeError) as error:
                 bridge.pause();offered=None

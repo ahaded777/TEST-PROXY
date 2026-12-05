@@ -303,6 +303,32 @@ local function publish(result)
 		results = #report.results, failedCases = failures, incompleteCases = incomplete, proxyTransportVerified = false}))
 end
 
+local function convertRigToAnimationConstraints(rig)
+	local converted = 0
+	for _, item in rig:GetDescendants() do
+		if item:IsA("Motor6D") and item.Part0 and item.Part1 then
+			local attName = item.Name .. "RigAttachment"
+			local att0 = item.Part0:FindFirstChild(attName) or item.Part0:FindFirstChildOfClass("Attachment")
+			local att1 = item.Part1:FindFirstChild(attName) or item.Part1:FindFirstChildOfClass("Attachment")
+			if att0 and att1 then
+				local anim = Instance.new("AnimationConstraint")
+				anim.Name = item.Name
+				anim.Attachment0 = att0
+				anim.Attachment1 = att1
+				anim.Parent = item.Parent
+				local socket = Instance.new("BallSocketConstraint")
+				socket.Name = item.Name .. "BallSocket"
+				socket.Attachment0 = att0
+				socket.Attachment1 = att1
+				socket.Parent = item.Parent
+				item:Destroy()
+				converted += 1
+			end
+		end
+	end
+	return converted
+end
+
 for index, case in fixture.cases do
 	for rigIndex, rigType in case.rigs do
 		for generation = 1, fixture.npc_recreations do
@@ -325,7 +351,7 @@ for index, case in fixture.cases do
 end
 
 local fullSpec = fixture.cases[1].description
-for index, manifest in fixture.body_previews do
+	for index, manifest in fixture.body_previews do
 	for generation = 1, fixture.npc_recreations do
 		local result = {case = "RigidPreview"..manifest.asset_id, rig = "R15", generation = generation, mode = "supported_clone_simulation", failures = {}}
 		local ok, reason = pcall(function()
@@ -342,6 +368,31 @@ for index, manifest in fixture.body_previews do
 		end)
 		if not ok then table.insert(result.failures, tostring(reason)) end
 		result.passed = #result.failures == 0
+		table.insert(report.results, result);publish(result)
+	end
+end
+if fixture.rig_adapter_cases then
+	for index, adapterCase in fixture.rig_adapter_cases do
+		local result = {case = adapterCase.name, target = adapterCase.target, rig = adapterCase.rig, jointMode = adapterCase.joint_mode, mode = "rig_adapter_simulation", failures = {}, unsupported = adapterCase.description.unsupported}
+		local ok, reason = pcall(function()
+			local desc = makeDescription(adapterCase.description)
+			local rig, failed = makeRig(desc, adapterCase.rig, Vector3.new(180 + (index-1)*24, 7, 0), adapterCase.name)
+			result.failedAssets = failed
+			check(result, #failed == 0, "Asset loading failed")
+			if adapterCase.joint_mode == "AnimationConstraint" then
+				local converted = convertRigToAnimationConstraints(rig)
+				result.convertedAnimationConstraints = converted
+				check(result, converted > 0, "No Motor6D joints converted to AnimationConstraint")
+			elseif adapterCase.joint_mode == "SLIM" then
+				pcall(function() rig.LevelOfDetail = Enum.ModelLevelOfDetail.SLIM end)
+				result.requiresInitialSpawnOnly = true
+			end
+			audit(rig, adapterCase.description, adapterCase.rig, result, nil, nil)
+			exercise(rig, adapterCase.description, result)
+			desc:Destroy()
+		end)
+		if not ok then table.insert(result.failures, tostring(reason)) end
+		result.passed = #result.failures == 0 and #adapterCase.description.unsupported == 0
 		table.insert(report.results, result);publish(result)
 	end
 end

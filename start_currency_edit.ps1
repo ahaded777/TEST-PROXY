@@ -1,4 +1,4 @@
-param([ValidateRange(0,2000000000)][int]$Balance, [switch]$SimulatePurchases, [switch]$SimulateInventory, [switch]$CaptureGameUdp, [switch]$CaptureAvatarAssets, [switch]$LocalGameSkins, [switch]$ObserveAvatar, [switch]$RelayOnly, [string]$PlayerPath, [string]$PythonPath)
+param([ValidateRange(0,2000000000)][int]$Balance, [switch]$SimulatePurchases, [switch]$SimulateInventory, [switch]$CaptureGameUdp, [switch]$CaptureAvatarAssets, [switch]$LocalGameSkins, [switch]$AllowServerBodyFallback, [ValidateSet('isolated-new-instances','none')][string]$ClothingMode = 'isolated-new-instances', [ValidateSet('r15-0749','none')][string]$BodyMode = 'r15-0749', [switch]$ObserveAvatar, [switch]$RelayOnly, [string]$PlayerPath, [string]$PythonPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'resolve_roblox_player.ps1')
 if ($ObserveAvatar -and ($LocalGameSkins -or $SimulateInventory -or $SimulatePurchases)) {
@@ -35,17 +35,30 @@ if ($LocalGameSkins) { $relayArgs += '--local-game-skins' }
 
 if ($RelayOnly) {
     if (Test-Path -LiteralPath $watcherPidFile) {
-        $watcherId = [int](Get-Content -LiteralPath $watcherPidFile)
-        $watcherProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$watcherId"
-        if ($watcherProcess.CommandLine -match 'auto_game_skins\.py') {
-            Stop-Process -Id $watcherId -PassThru | Wait-Process
+        $watcherId = 0
+        [void][int]::TryParse((Get-Content -LiteralPath $watcherPidFile -Raw -ErrorAction SilentlyContinue), [ref]$watcherId)
+        $watcherProcess = if ($watcherId -gt 0) { Get-CimInstance Win32_Process -Filter "ProcessId=$watcherId" -ErrorAction SilentlyContinue } else { $null }
+        if ($watcherProcess -and $watcherProcess.CommandLine -match 'auto_game_skins\.py') {
+            Stop-Process -Id $watcherId -PassThru -ErrorAction SilentlyContinue | Wait-Process -ErrorAction SilentlyContinue
         }
     }
     if (Test-Path -LiteralPath $pidFile) {
-        $existingId = [int](Get-Content -LiteralPath $pidFile)
-        $existing = Get-CimInstance Win32_Process -Filter "ProcessId=$existingId"
-        if ($existing.CommandLine -match 'session_currency_proxy\.py') {
-            Stop-Process -Id $existingId -PassThru | Wait-Process
+        $existingId = 0
+        [void][int]::TryParse((Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue), [ref]$existingId)
+        $existing = if ($existingId -gt 0) { Get-CimInstance Win32_Process -Filter "ProcessId=$existingId" -ErrorAction SilentlyContinue } else { $null }
+        if ($existing -and $existing.CommandLine -match 'session_currency_proxy\.py') {
+            foreach ($child in Get-CimInstance Win32_Process -Filter "ParentProcessId=$existingId" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'windows-redirector' }) {
+                Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+            Stop-Process -Id $existingId -PassThru -ErrorAction SilentlyContinue | Wait-Process -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($orphan in Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue) {
+        if ($orphan.CommandLine -match 'session_currency_proxy\.py' -or $orphan.CommandLine -match 'auto_game_skins\.py') {
+            foreach ($child in Get-CimInstance Win32_Process -Filter "ParentProcessId=$($orphan.ProcessId)" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'windows-redirector' }) {
+                Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+            Stop-Process -Id $orphan.ProcessId -PassThru -ErrorAction SilentlyContinue | Wait-Process -ErrorAction SilentlyContinue
         }
     }
     foreach ($player in Get-Process -Name RobloxPlayerBeta -ErrorAction SilentlyContinue) {
@@ -76,17 +89,43 @@ if ($CaptureGameUdp) { $relayOnlyCommand += ' -CaptureGameUdp' }
 if ($CaptureAvatarAssets) { $relayOnlyCommand += ' -CaptureAvatarAssets' }
 if ($LocalGameSkins) { $relayOnlyCommand += ' -LocalGameSkins' }
 if ($ObserveAvatar) { $relayOnlyCommand += ' -ObserveAvatar' }
-Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $relayOnlyCommand -WorkingDirectory $PSScriptRoot -WindowStyle Hidden | Out-Null
-Start-Sleep -Seconds 3
+$relayLauncher = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $relayOnlyCommand -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+# Wait for the setup shell only. Start-Process -Wait also waits for its
+# long-running relay child and prevents the key-logging Player from launching.
+if (-not $relayLauncher.WaitForExit(30000)) {
+    throw 'Relay setup did not finish within 30 seconds. Check session-relay.stderr.log.'
+}
+if ($relayLauncher.ExitCode -ne 0) {
+    throw "Relay setup failed with exit code $($relayLauncher.ExitCode). Check session-relay.stderr.log."
+}
+Start-Sleep -Seconds 1
 
 $relayId = [int](Get-Content -LiteralPath $pidFile)
 $relayProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$relayId"
 if (-not $relayProcess) { throw 'The elevated relay did not stay running. Check session-relay.stderr.log.' }
 
 & (Join-Path $PSScriptRoot 'launch_keylog_test.ps1') -PlayerPath $PlayerPath
+# The optional creator integration is independent of experimental packet skins.
+# No configured target means this call is a no-op; the lobby relay stays intact.
+$creatorArgs = @('sync-if-configured')
+if ($SimulateInventory) { $creatorArgs += '--simulate-inventory' }
+if ($SimulatePurchases) { $creatorArgs += '--simulate-purchases' }
+if ($LocalGameSkins) { $creatorArgs += '--local-game-skins' }
+& $pythonExe (Join-Path $PSScriptRoot 'roblox_launcher.py') @creatorArgs
+if ($LASTEXITCODE -ne 0) { Write-Warning 'Configured creator outfit sync did not start; the lobby relay is still running.' }
 if ($LocalGameSkins) {
-    $currentPlayer = Get-Process -Name RobloxPlayerBeta -ErrorAction Stop | Where-Object { $_.Path -eq $playerPath } | Select-Object -First 1
-    $watcher = Start-Process -FilePath $pythonExe -ArgumentList @('-u','auto_game_skins.py',"$($currentPlayer.Id)") -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $PSScriptRoot 'game-skins-watcher.stdout.log') -RedirectStandardError (Join-Path $PSScriptRoot 'game-skins-watcher.stderr.log') -PassThru
+    $currentPlayer = $null
+    for ($i = 0; $i -lt 10; $i++) {
+        $currentPlayer = Get-Process -Name RobloxPlayerBeta -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $playerPath } | Sort-Object StartTime -Descending | Select-Object -First 1
+        if ($currentPlayer) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $currentPlayer) { throw 'Roblox Player exited before the game-skins watcher could attach.' }
+    $watcherArgs = @('-u','auto_game_skins.py',"$($currentPlayer.Id)",'--player-path',$playerPath)
+    if ($AllowServerBodyFallback) { $watcherArgs += '--allow-server-body-fallback' }
+    if ($BodyMode -ne 'none' -and -not [string]::IsNullOrWhiteSpace($BodyMode)) { $watcherArgs += @('--body-mode',$BodyMode) }
+    if ($ClothingMode -ne 'none' -and -not [string]::IsNullOrWhiteSpace($ClothingMode)) { $watcherArgs += @('--clothing-mode',$ClothingMode) }
+    $watcher = Start-Process -FilePath $pythonExe -ArgumentList $watcherArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $PSScriptRoot 'game-skins-watcher.stdout.log') -RedirectStandardError (Join-Path $PSScriptRoot 'game-skins-watcher.stderr.log') -PassThru
     $watcher.Id | Set-Content -LiteralPath $watcherPidFile
 }
 if ($ObserveAvatar) { Write-Output "Avatar observation running (relay PID $relayId); original traffic preserved." }

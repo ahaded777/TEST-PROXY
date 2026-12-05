@@ -60,14 +60,32 @@ def uses_proxy_port(args):
 
 
 def owns_sync_enabled(args):
-    if sys.platform != 'darwin' or not (args.simulate_inventory or args.simulate_purchases or args.local_game_skins):
+    if sys.platform not in ('darwin','win32') or not (args.simulate_inventory or args.simulate_purchases or args.local_game_skins):
         return False
     if missing_studio_sources(ROOT):return False
     try:
         settings = json.loads((_data_root()/'owned-game-sync/settings.json').read_text())
-        return settings.get('enabled') is True
+        target = json.loads((_data_root()/'owned-game-preview/target-private.json').read_text())
+        return settings.get('enabled') is True and all(type(target.get(key)) is int and target[key]>0
+                                                       for key in ('userId','placeId','universeId'))
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def start_creator_sync(args):
+    """Start only a deliberately configured, creator-installed integration."""
+    if not owns_sync_enabled(args):
+        return False
+    pidfile = ROOT/'owned-outfit-sync.pid'
+    try:
+        if project_process(pidfile.read_text().strip(), 'owned_outfit_sync.py', ROOT):
+            return False
+    except OSError:
+        pass
+    spawn_helper([sys.executable, '-u', str(ROOT/'owned_outfit_sync.py')],
+                 'owned-outfit-sync', 'owned-outfit-sync.pid')
+    print('Configured creator integration sync started; live rendering is verified separately.')
+    return True
 
 
 def relay_command(args):
@@ -115,7 +133,8 @@ def stop_helpers():
             if script=='owned_outfit_sync.py':
                 # Let its current write finish and its Studio child restore the
                 # unpublished HTTP setting before escalating process shutdown.
-                stop_process(process,timeout=30,interrupt=True)
+                from owned_outfit_sync import stop
+                stop(ROOT, timeout=30)
             else:
                 stop_process(process,interrupt=True)
             print(f'Stopped {script} (PID {pid}).', flush=True)
@@ -123,10 +142,11 @@ def stop_helpers():
 
 
 def spawn_helper(command, stem, pidfile):
+    from owned_outfit_sync import studio_process_options
     with (ROOT / f'{stem}.stdout.log').open('w') as stdout, \
          (ROOT / f'{stem}.stderr.log').open('w') as stderr:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL,
-                                   stdout=stdout, stderr=stderr, start_new_session=True)
+                                   stdout=stdout, stderr=stderr, **studio_process_options())
     (ROOT / pidfile).write_text(str(process.pid) + '\n')
     return process
 
@@ -140,7 +160,9 @@ def wait_ready(process, timeout):
         if '[READY]' in (ROOT / 'session-relay.stdout.log').read_text(errors='replace'):
             return
         time.sleep(.1)
-    raise TimeoutError('Relay did not become ready; check session-relay logs and the macOS network-extension prompt')
+    permission_hint = ('the Windows UAC prompt for mitmproxy windows-redirector.exe'
+                       if sys.platform == 'win32' else 'the macOS network-extension prompt')
+    raise TimeoutError(f'Relay did not become ready; check session-relay logs and {permission_hint}')
 
 
 def wait_listening(port, timeout):
@@ -245,6 +267,8 @@ def start(args):
                 'phase':'waiting_for_new_player_session','experimental':True,
                 'sent':False,'appearance_verified':False,'first_visible_frame_measured':False})
         relay = spawn_helper(command, 'session-relay', 'session-relay.pid')
+        if sys.platform == 'win32':
+            print('Waiting for the local redirector; Windows may request UAC approval for mitmproxy windows-redirector.exe.', flush=True)
         wait_ready(relay, args.startup_timeout)
         if sys.platform == 'darwin':
             # The menu-bar helper relaunches its own -launchToTray Player about
@@ -265,14 +289,11 @@ def start(args):
         if args.local_game_skins:
             spawn_helper([sys.executable, '-u', str(ROOT / 'auto_game_skins.py'), str(player.pid)],
                          'game-skins-watcher', 'game-skins-watcher.pid')
-        if owns_sync_enabled(args):
-            spawn_helper([sys.executable, '-u', str(ROOT/'owned_outfit_sync.py')],
-                         'owned-outfit-sync', 'owned-outfit-sync.pid')
-            print('Owned-game outfit synchronization started; changes load after the verified upload.')
+        start_creator_sync(args)
         print(f'Relay ready (PID {relay.pid}); Roblox launched (PID {player.pid}).')
         if args.local_game_skins:
             print('Experimental game preparation needs same-session keys; visual acceptance remains unverified.')
-        print('Stop helpers with ./stop_currency_edit.sh; reopen Roblox normally afterward.')
+        print('Stop helpers with python roblox_launcher.py stop; reopen Roblox normally afterward.')
         return 0
     except BaseException:
         stop_helpers()
@@ -281,7 +302,7 @@ def start(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('start', 'stop', 'check'), nargs='?', default='check')
+    parser.add_argument('action', choices=('start', 'stop', 'check', 'sync-if-configured'), nargs='?', default='check')
     parser.add_argument('--player', help='Installed Player executable or Roblox.app (also ROBLOX_PLAYER)')
     parser.add_argument('--balance', type=int, default=None)
     parser.add_argument('--observe-avatar', action='store_true')
@@ -299,6 +320,10 @@ def main():
     if not 0 < args.startup_timeout <= 120:
         parser.error('--startup-timeout must be between 0 and 120 seconds')
     try:
+        if args.action == 'sync-if-configured':
+            if not args.check and not args.dry_run:
+                start_creator_sync(args)
+            return 0
         if args.action == 'stop':
             if args.check or args.dry_run:
                 print(json.dumps({'action':'stop','changes_applied':False,'helpers':[script for _,script in HELPERS]}))

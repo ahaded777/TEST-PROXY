@@ -1,6 +1,7 @@
 """Watch bounded game captures and prepare saved rigid accessories for each join."""
 import argparse
 import json
+import os
 import time
 from pathlib import Path
 from prepare_game_skin_test import prepare,UnsupportedSession,IncompleteAppearance
@@ -30,12 +31,72 @@ def retry_ready(previous,current,now):
     return previous is not None and now>=previous[0] and current!=previous[1]
 
 
-def watch(player_pid,resume_current=False):
-    player=psutil.Process(player_pid)
-    created=player.create_time()
+def _find_replacement_player(target_exe, exclude_pid):
+    if not target_exe:
+        return None
+    normalized = os.path.normcase(os.path.abspath(target_exe))
+    candidates = []
+    for proc in psutil.process_iter(['pid', 'exe', 'create_time', 'status', 'cmdline']):
+        try:
+            info = proc.info
+            if info.get('pid') == exclude_pid or info.get('status') == psutil.STATUS_ZOMBIE:
+                continue
+            exe = info.get('exe')
+            if not isinstance(exe, str) or not exe:
+                continue
+            if os.path.normcase(os.path.abspath(exe)) != normalized:
+                continue
+            cmdline = info.get('cmdline') or ()
+            is_tray = any('--launch-to-tray' in str(arg).lower() for arg in cmdline)
+            candidates.append((0 if is_tray else 1, float(info.get('create_time') or 0.0), int(info['pid']), proc))
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            continue
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[-1][3]
+
+
+def watch(player_pid,resume_current=False,allow_server_body_fallback=False,clothing_mode=None,player_path=None,handoff_grace=2.0,live_body_mode=None):
+    target_exe=player_path if isinstance(player_path,str) and player_path else None
+    try:
+        player=psutil.Process(player_pid)
+        created=player.create_time()
+        if target_exe is None:
+            try:
+                exe=player.exe()
+                if isinstance(exe,str) and exe:target_exe=exe
+            except (psutil.NoSuchProcess,psutil.AccessDenied,OSError):
+                pass
+    except psutil.NoSuchProcess:
+        replacement=_find_replacement_player(target_exe,player_pid)
+        if replacement is None:raise
+        player=replacement;player_pid=player.pid;created=player.create_time()
+        print(f'[AUTO SKINS] Adopted replacement Roblox player PID {player_pid}',flush=True)
     def alive():
-        try:return player.is_running() and player.create_time()==created and player.status()!=psutil.STATUS_ZOMBIE
-        except psutil.NoSuchProcess:return False
+        nonlocal player,player_pid,created
+        try:
+            if player.is_running() and player.create_time()==created and player.status()!=psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
+            pass
+        if not target_exe:
+            return False
+        deadline=time.monotonic()+max(0.0,handoff_grace)
+        while True:
+            replacement=_find_replacement_player(target_exe,player_pid)
+            if replacement is not None:
+                try:
+                    new_created=replacement.create_time()
+                    if replacement.is_running() and replacement.status()!=psutil.STATUS_ZOMBIE:
+                        player=replacement;player_pid=replacement.pid;created=new_created
+                        print(f'[AUTO SKINS] Adopted replacement Roblox player PID {player_pid}',flush=True)
+                        return True
+                except (psutil.NoSuchProcess,psutil.AccessDenied,OSError):
+                    pass
+            if time.monotonic()>=deadline:
+                return False
+            time.sleep(0.2)
     # Historical sessions belong to other processes; only newly created markers
     # are eligible for this watcher.
     cutoff=time.time()-5
@@ -66,7 +127,11 @@ def watch(player_pid,resume_current=False):
                 done.add(marker)
                 print('[AUTO SKINS] Preparing the current game session',flush=True)
                 try:
-                    result=prepare(player_pid,arm=True,timeout=45,expected_capture=marker.parent)
+                    prep_kwargs={'arm':True,'timeout':45,'expected_capture':marker.parent}
+                    if allow_server_body_fallback:prep_kwargs['allow_server_body_fallback']=True
+                    if clothing_mode:prep_kwargs['clothing_mode']=clothing_mode
+                    if live_body_mode:prep_kwargs['live_body_mode']=live_body_mode
+                    result=prepare(player_pid,**prep_kwargs)
                     retries.pop(marker,None)
                     if result.get('deferred_model_assets'):
                         deferred[marker]=result['deferred_model_assets']
@@ -110,4 +175,8 @@ def watch(player_pid,resume_current=False):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('player_pid',type=int)
     parser.add_argument('--resume-current',action='store_true')
-    args=parser.parse_args();watch(args.player_pid,args.resume_current)
+    parser.add_argument('--allow-server-body-fallback',action='store_true')
+    parser.add_argument('--clothing-mode',choices=('isolated-new-instances',),default=None)
+    parser.add_argument('--body-mode',choices=('r15-0749',),default=None)
+    parser.add_argument('--player-path',default=None)
+    args=parser.parse_args();watch(args.player_pid,args.resume_current,args.allow_server_body_fallback,args.clothing_mode,player_path=args.player_path,live_body_mode=args.body_mode)

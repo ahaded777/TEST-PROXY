@@ -38,6 +38,32 @@ class BodyAssetTests(unittest.TestCase):
         head['visual_descendants'][1]['properties']['CageMeshId']='changed'
         self.assertEqual(rows[2]['properties']['CageMeshId'],'rbxassetid://456')
 
+    def test_standalone_special_mesh_head_preserves_mesh_texture_and_vector3_attachments(self):
+        rows=[{'id':0,'class':'SpecialMesh','parent':-1,'properties':{
+            'Name':'Mesh','MeshType':5,'MeshId':'rbxassetid://118323227038745',
+            'TextureId':'rbxassetid://87404931446466','Scale':[1.0,1.0,1.0],
+            'Offset':[0.0,0.0,0.0],'VertexColor':[1.0,1.0,1.0]}},
+            {'id':1,'class':'Vector3Value','parent':0,'properties':{'Name':'NeckRigAttachment','Value':[0.0,-0.5,0.0]}},
+            {'id':2,'class':'Vector3Value','parent':0,'properties':{'Name':'FaceFrontAttachment','Value':[0.0,0.0,-0.6]}}]
+        with patch.object(body_assets,'read_model',return_value=rows):
+            manifest=body_assets.describe('head.rbxm',79,'R15')
+        self.assertEqual(manifest['variant'],'StandaloneSpecialMeshHead')
+        self.assertEqual(manifest['head_kind'],'special_mesh')
+        self.assertFalse(manifest['skinned'])
+        head=manifest['parts'][0]
+        self.assertEqual(head['special_mesh']['MeshContent'],'rbxassetid://118323227038745')
+        self.assertEqual(head['special_mesh']['TextureContent'],'rbxassetid://87404931446466')
+        self.assertEqual(head['attachments']['NeckRigAttachment']['position'],[0.0,-0.5,0.0])
+        self.assertEqual(head['attachments']['FaceFrontAttachment']['position'],[0.0,0.0,-0.6])
+        dup=[rows[0],{**rows[0],'id':9}]
+        with patch.object(body_assets,'read_model',return_value=dup),self.assertRaises(ValueError):
+            body_assets.describe('head.rbxm',79,'R15')
+        head_model=ROOT/'diagnostics/avatar-models/101490994547910.rbxm'
+        if head_model.exists():
+            real=body_assets.describe(head_model,79,'R15')
+            self.assertIn(real['variant'],('StandaloneSpecialMeshHead','StandaloneHead'))
+            self.assertIn('NeckRigAttachment',real['parts'][0]['attachments'])
+
     def test_standalone_head_cannot_choose_an_ambiguous_or_wrong_variant(self):
         head={'id':0,'class':'MeshPart','parent':-1,'properties':{'Name':'Head','size':[1,1,1],'MeshId':'rbxassetid://123'}}
         for rows in ([head,{**head,'id':1}],

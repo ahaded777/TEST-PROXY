@@ -39,9 +39,11 @@ class IncompleteAppearance(RuntimeError):
             f'{len(self.deferred)} models waiting; no partial outfit armed')
 
 
-def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=None):
+def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=None,allow_server_body_fallback=False,clothing_mode=None,live_body_mode=None):
     if body_preview_mode and arm:
         raise ValueError('Body preview is offline only; live testing requires explicit approval and native validation')
+    if body_preview_mode and live_body_mode:
+        raise ValueError('Cannot combine offline body preview and live body modes')
     started=time.monotonic()
     last_error=None
     last_snapshot=None
@@ -81,7 +83,7 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             if not transport['client_hello_reassembled']:raise ValueError('Waiting for complete game ClientHello')
             mark('handshake_available')
             if 'SERVER_TRAFFIC_SECRET_0' not in transport['matching_keylog_labels']:
-                timed('key_verification_seconds',lambda:probe(pid,seconds=12,capture_dir=capture))
+                timed('key_verification_seconds',lambda:probe(pid,seconds=30,capture_dir=capture))
                 transport=timed('transport_seconds',lambda:decode_transport(capture,server_only=True))
             if 'SERVER_TRAFFIC_SECRET_0' in transport['matching_keylog_labels']:
                 mark('session_keys_available')
@@ -96,6 +98,9 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             mark('own_character_identified')
             build_options={'defer_missing_models':True,'write_output':False,'return_plan':True}
             if body_preview_mode:build_options['body_preview_mode']=body_preview_mode
+            if live_body_mode:build_options['live_body_mode']=live_body_mode
+            if clothing_mode:build_options['clothing_mode']=clothing_mode
+            if allow_server_body_fallback:build_options['allow_server_body_fallback']=True
             result=timed('outfit_build_seconds',lambda:build(capture,**build_options))
             plan=result.pop('prepared_plan')
             mark('appearance_plan_built')
@@ -105,7 +110,11 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             if arm and not coverage_complete:
                 raise IncompleteAppearance(unsupported,deferred)
             # The plan generator is disabled by default; arming is explicit.
-            has_changes=bool(result['added_accessories'] or result.get('added_clothing') or result.get('emote_update_count'))
+            has_changes=bool(result['added_accessories'] or result.get('removed_accessories')
+                             or result.get('replaced_body_parts')
+                             or result.get('added_clothing') or result.get('removed_clothing')
+                             or result.get('updated_body_colors') or result.get('updated_animations')
+                             or result.get('emote_update_count'))
             applied=bool(arm and has_changes)
             publication=None
             if applied:
@@ -135,4 +144,7 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pid',type=int);parser.add_argument('--arm',action='store_true')
-    args=parser.parse_args();print(json.dumps(prepare(args.pid,args.arm),indent=2))
+    parser.add_argument('--allow-server-body-fallback',action='store_true')
+    parser.add_argument('--clothing-mode',choices=('isolated-new-instances',),default=None)
+    parser.add_argument('--body-mode',choices=('r15-0749',),default=None)
+    args=parser.parse_args();print(json.dumps(prepare(args.pid,args.arm,allow_server_body_fallback=args.allow_server_body_fallback,clothing_mode=args.clothing_mode,live_body_mode=args.body_mode),indent=2))

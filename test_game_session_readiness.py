@@ -234,5 +234,27 @@ class GameReadinessTests(unittest.TestCase):
                 self.assertFalse(result['armed']);probe.assert_not_called()
                 self.assertIn('session_keys_available',result['readiness_timeline_seconds'])
 
+    def test_watcher_adopts_replacement_roblox_player_pid_and_passes_new_pid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);base=root/'diagnostics/game-udp'
+            marker=base/'sess-1/game-session-marker.json';marker.parent.mkdir(parents=True)
+            marker.write_text('{}')
+            exe=r'C:\Roblox\RobloxPlayerBeta.exe'
+            old_player=Mock(pid=101);old_player.create_time.return_value=100.0;old_player.status.return_value='running'
+            old_player.exe.return_value=exe
+            old_player.is_running.side_effect=[False]
+            tray_player=Mock(pid=303,info={'pid':303,'exe':exe,'create_time':105.0,'status':'running','cmdline':[exe,'--launch-to-tray']})
+            new_player=Mock(pid=202,info={'pid':202,'exe':exe,'create_time':102.0,'status':'running','cmdline':[exe,'--app']})
+            new_player.create_time.return_value=102.0;new_player.status.return_value='running'
+            new_player.is_running.side_effect=[True,False]
+            with patch.object(auto_game_skins,'ROOT',root), \
+                 patch.object(auto_game_skins.psutil,'Process',return_value=old_player), \
+                 patch.object(auto_game_skins.psutil,'process_iter',side_effect=[[tray_player,new_player],[]]), \
+                 patch.object(auto_game_skins.time,'sleep'), \
+                 patch.object(auto_game_skins,'prepare',return_value={'armed':False}) as prepare:
+                auto_game_skins.watch(101,handoff_grace=0.0)
+            prepare.assert_called_once()
+            self.assertEqual(prepare.call_args.args[0],202)
+
 
 if __name__=='__main__':unittest.main()

@@ -149,7 +149,7 @@ def render(model,path,uid):
     (job/'textures.json').write_text(json.dumps(mapping),encoding='utf8')
     output=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--raster',str(job),str(path)],
         capture_output=True,text=True,timeout=120,
-        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
+        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if output.returncode:
         notes=output.stderr.strip().splitlines()
         raise ValueError('Bust renderer failed: '+(notes[-1][:160] if notes else str(output.returncode)))
@@ -163,7 +163,7 @@ def render_isolated(model,path,uid):
         context={'user':uid,'headers':dict(_headers),'model':model}
     output=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--preview',str(path)],
         input=json.dumps(context),capture_output=True,text=True,timeout=300,
-        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
+        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if output.returncode:
         notes=output.stderr.strip().splitlines()
         raise ValueError('Avatar preview failed: '+(notes[-1][:160] if notes else str(output.returncode)))

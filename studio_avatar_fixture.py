@@ -78,6 +78,8 @@ def description(model,layering=None):
                     result['metadata_notes'].append({'asset_id':identifier,'reason':'Inactive order/puffiness on observed rigid model; source metadata retained in fixture'})
                 else:result['unsupported'].append({'asset_id':identifier,'reason':'Layering metadata needs model evidence'})
             if layered:
+                if any(field in meta for field in ('position','rotation','scale')):
+                    result['unsupported'].append({'asset_id':identifier,'reason':'Layered accessory adjustments are not supported'})
                 interpreted.update(('order','puffiness'))
                 order=meta.get('order',len(result['accessories'])+1)
                 if type(order) is not int or order<0:raise ValueError('Invalid layered accessory order')
@@ -128,7 +130,7 @@ def fixture(model,origin,model_root=None):
                 if manifest['skinned']:raise ValueError('Skinned body preview is not implemented')
                 manifest['asset_id']=asset['id'];previews.append(manifest)
             except (ValueError,OSError) as error:unavailable.append({'asset_id':asset['id'],'reason':str(error)})
-    return {'format_version':1,'origin':origin,'avatar_fingerprint':hashlib.sha256(json.dumps(model,sort_keys=True).encode()).hexdigest(),
+    return {'format_version':1,'origin':origin,'avatar_fingerprint':avatar_model.fingerprint(model),
         'source_model':model,'accessory_layering':layering,'cases':cases,'body_previews':previews,'unavailable_previews':unavailable,
         'ownership_asserted':False,'account_writes':False,'proxy_transport_tested':False,'npc_recreations':2}
 
@@ -186,6 +188,28 @@ def add_cached_body_cases(data,metadata,model_root):
     data['unavailable_cached_models']=unavailable
 
 
+def add_rig_adapter_cases(data,model_root=None):
+    """Attach rig-adapted cases for R15, R6, Custom AnimationConstraint, and SLIM."""
+    from avatar_rig_adapter import build_compatibility_matrix
+    matrix=build_compatibility_matrix(data['source_model'],model_root=model_root)
+    adapted_cases=[]
+    for target,entry in matrix['targets'].items():
+        adapted_cases.append({
+            'name':f'RigAdapter_{target}',
+            'target':target,
+            'label':entry['label'],
+            'rig':entry['engine_rig'],
+            'joint_mode':entry['joint_mode'],
+            'requires_initial_spawn_only':entry['requires_initial_spawn_only'],
+            'description':entry['description'],
+            'omitted_assets':entry['omitted_assets'],
+            'omitted_scales':entry['omitted_scales'],
+            'r6_manifests':entry['r6_manifests'],
+        })
+    data['rig_adapter_cases']=adapted_cases
+    return data
+
+
 def _item(parent,cls,referent,name):
     item=ET.SubElement(parent,'Item',{'class':cls,'referent':referent})
     props=ET.SubElement(item,'Properties');ET.SubElement(props,'string',{'name':'Name'}).text=name
@@ -223,6 +247,7 @@ if __name__=='__main__':
     parser.add_argument('--output',required=True,type=Path)
     parser.add_argument('--animation-capture',type=Path,help='Optional recorded animation samples, isolated by observed rig type')
     parser.add_argument('--cached-body-cases',action='store_true',help='Add explicitly labeled independent creator-preview cases from known cached body models')
+    parser.add_argument('--all-rigs',action='store_true',help='Add rig-adapted Studio test cases for R15, converted R6, Custom AnimationConstraint, and SLIM initial-spawn')
     parser.add_argument('--inspection-only',action='store_true',help='Run the full R15 source avatar and the retained Korblox comparison only')
     args=parser.parse_args()
     state=json.loads((_data_root()/'local-inventory.json').read_text());uid=str(state['activeUserId'])
@@ -232,8 +257,9 @@ if __name__=='__main__':
     result=fixture(model,'observed_server_avatar' if args.source=='observed' else 'local_preview',_data_root()/'avatar-models')
     if args.animation_capture:result['recorded_animation_samples']=recorded_animation_samples(args.animation_capture)
     if args.cached_body_cases:add_cached_body_cases(result,state.get('metadata',{}),_data_root()/'avatar-models')
+    if args.all_rigs:add_rig_adapter_cases(result,_data_root()/'avatar-models')
     if args.inspection_only:
         result['cases']=result['cases'][:1];result['cases'][0]['rigs']=['R15']
     place(result,args.output)
-    print(json.dumps({'place':str(args.output),'cases':len(result['cases']),'rigs':sorted({r for c in result['cases'] for r in c['rigs']}),
+    print(json.dumps({'place':str(args.output),'cases':len(result['cases']),'rig_adapter_cases':len(result.get('rig_adapter_cases',[])),'rigs':sorted({r for c in result['cases'] for r in c['rigs']}),
         'ownership_asserted':False,'proxy_transport_tested':False,'account_writes':False},indent=2))

@@ -1,8 +1,14 @@
 """Canonical local preview state and schema-aware avatar response projections."""
 import copy
 import re
+import hashlib
+import json
 
 COLOR_KEYS=('headColor','torsoColor','rightArmColor','leftArmColor','rightLegColor','leftLegColor')
+
+def fingerprint(model):
+    """Stable identity shared by saved selections and creator descriptions."""
+    return hashlib.sha256(json.dumps(canonical(model),sort_keys=True,allow_nan=False).encode()).hexdigest()
 
 def rgb_colors(model):
     source=model.get('bodyColors',{})

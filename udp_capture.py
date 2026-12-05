@@ -18,7 +18,7 @@ def dominant_peer(metadata):
 
 
 class GameCapture:
-    def __init__(self, root, limit=16 * 1024 * 1024, packet_limit=20000,_session_only=False,_directory=None):
+    def __init__(self, root, limit=64 * 1024 * 1024, packet_limit=50000,_session_only=False,_directory=None):
         self.base_root=Path(root)
         self.active_game=None
         self.sessions={}

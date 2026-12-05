@@ -112,6 +112,17 @@ class LocalInventory:
     def save(self):
         with self._lock:
             self._sync_state()
+            avatars=self.data.get('localAvatars',{})
+            if isinstance(avatars,dict) and avatars:
+                selections=self.data.setdefault('localAvatarSelections',{})
+                for uid,model in avatars.items():
+                    identity=avatar_model.fingerprint(model)
+                    previous=selections.get(str(uid),{})
+                    if previous.get('fingerprint')!=identity:
+                        revision=previous.get('revision',0)
+                        if type(revision) is not int or not 0<=revision<2**53-1:
+                            raise ValueError('Invalid local outfit revision')
+                        selections[str(uid)]={'fingerprint':identity,'revision':revision+1}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             descriptor,temp_name=tempfile.mkstemp(prefix=f'.{self.path.name}.',suffix='.tmp',dir=self.path.parent)
             temp=Path(temp_name)

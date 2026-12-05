@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import shutil
 
 import prepare_owned_game_preview as preview
 
@@ -24,7 +25,7 @@ class OwnedGamePreviewTests(unittest.TestCase):
     def test_package_and_test_share_active_outfit_without_mutating_inventory(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'diagnostics').mkdir()
-            (root/'studio').symlink_to(preview.ROOT/'studio',target_is_directory=True)
+            shutil.copytree(preview.ROOT/'studio',root/'studio')
             path=root/'diagnostics/local-inventory.json';path.write_text(json.dumps(self.state()));before=path.read_bytes()
             with patch.object(preview,'ROOT',root):report=preview.prepare(root/'output')
             self.assertEqual(path.read_bytes(),before);self.assertFalse(report['published'])

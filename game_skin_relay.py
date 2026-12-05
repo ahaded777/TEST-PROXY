@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
+import lz4.block
 from aioquic.buffer import Buffer
 from aioquic.quic.crypto import CryptoPair
 from aioquic.quic.packet import pull_ack_frame
@@ -58,16 +59,47 @@ def frames(payload):
         yield start,buf.tell(),kind,data
 
 
+def _read_varuint(data,pos=0):
+    value=shift=0
+    while True:
+        byte=data[pos];pos+=1
+        value|=(byte&0x7f)<<shift
+        if not (byte&0x80):return value,pos
+        shift+=7
+
+
+def _encode_varuint(value):
+    out=bytearray()
+    while value>=128:out.append((value&127)|128);value>>=7
+    out.append(value)
+    return bytes(out)
+
+
 def append_accessories(plaintext,accessories,flow_id=5,max_growth=1400):
-    if accessories[:1]!=b'\xc3' or accessories[-1:]!=b'\0':raise ValueError('Invalid accessory message envelope')
+    if accessories[:1] not in (b'\xc3',b'\xea') or accessories[-1:]!=b'\0':
+        raise ValueError('Invalid accessory message envelope')
+    expected_tag=accessories[:1]
     for start,end,kind,data in frames(plaintext):
         if data is None:continue
         inner=Buffer(data=data)
         flow,sequence=inner.pull_uint_var(),inner.pull_uint_var()
         flags=inner.pull_uint8()
         position=inner.tell(); app=data[position:]
-        if flow!=flow_id or flags or app[:1]!=b'\xc3' or app[-1:]!=b'\0':continue
-        replacement=data[:position]+app[:-1]+accessories[1:]
+        if flow!=flow_id or flags:continue
+        if app[:1]==b'\xa9' and expected_tag==b'\xea' and len(app)>2:
+            try:
+                usize,hdr_end=_read_varuint(app,1)
+                if not 0<usize<=65536:continue
+                decompressed=lz4.block.decompress(app[hdr_end:],uncompressed_size=usize)
+            except Exception:continue
+            if decompressed[:1]!=b'\xea' or decompressed[-1:]!=b'\0':continue
+            combined=decompressed[:-1]+accessories[1:]
+            compressed=lz4.block.compress(combined,store_size=False)
+            wrapped=b'\xa9'+_encode_varuint(len(combined))+compressed
+            replacement=data[:position]+wrapped
+        elif app[:1]==expected_tag and app[-1:]==b'\0':
+            replacement=data[:position]+app[:-1]+accessories[1:]
+        else:continue
         frame=b'\x31'+vint(len(replacement))+replacement
         updated=plaintext[:start]+frame+plaintext[end:]
         if len(updated)-len(plaintext)>max_growth:continue
@@ -80,7 +112,7 @@ def append_accessories(plaintext,accessories,flow_id=5,max_growth=1400):
 class GameSkinRelay:
     def __init__(self):
         self.path=_data_root()/'game-skin-plan.json'
-        self.mtime=None;self.plan=None;self.contexts={};self.expected={};self.sent=False;self.identity=None
+        self.mtime=None;self.plan=None;self.contexts={};self.expected={};self.sent=False;self.synced=False;self.identity=None
         self.payloads=[];self.batch_index=0
 
     def status(self,phase,**extra):
@@ -100,29 +132,34 @@ class GameSkinRelay:
         plan=json.loads(self.path.read_text())
         if plan.get('execution_scope') == 'offline_current_layout_inspection':
             self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.expected={}
-            self.sent=False;self.identity=None;self.batch_index=0
+            self.sent=False;self.synced=False;self.identity=None;self.batch_index=0
             self.status('offline_inspection_blocked',appearance_verified=False,
                 reason='Unverified replication candidates cannot be loaded as a live appearance plan')
             return False
         if plan.get('execution_scope') in ('offline_body_preview','offline_full_avatar_graph') or plan.get('added_body_parts') or plan.get('body_preview'):
-            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.sent=False;self.identity=None
+            self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.sent=False;self.synced=False;self.identity=None
             self.status('body_preview_blocked',appearance_verified=False,
                 reason='Offline body plans cannot be sent; native validation and explicit approval are required')
             return False
         if not plan.get('enabled'):
             self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.identity=None
-            self.expected={};self.sent=False;self.batch_index=0
+            self.expected={};self.sent=False;self.synced=False;self.batch_index=0
             self.status('disabled',reason=plan.get('reason','plan_disabled'))
             return False
         if plan.get('unsupported_selected_assets') or plan.get('deferred_model_assets'):
             self.mtime=mtime;self.plan=None;self.contexts={};self.payloads=[];self.expected={}
-            self.sent=False;self.identity=None;self.batch_index=0
+            self.sent=False;self.synced=False;self.identity=None;self.batch_index=0
             self.status('incomplete_appearance_blocked',appearance_verified=False,
                 unsupported_asset_count=len(plan.get('unsupported_selected_assets',[])),
                 deferred_model_count=len(plan.get('deferred_model_assets',[])),
                 reason='The selected outfit is incomplete; a partial plan cannot be applied')
             return False
-        payloads=[bytes.fromhex(value) for value in plan.get('payloads_hex',[plan['payload_hex']])]
+        raw_payloads=plan.get('payloads_hex')
+        if raw_payloads is None:
+            raw_payloads=[plan['payload_hex']]
+        if not isinstance(raw_payloads,list) or not raw_payloads:
+            raise ValueError('Appearance plan has no payloads')
+        payloads=[bytes.fromhex(value) for value in raw_payloads]
         identity=plan['client_random']+hashlib.sha256(b''.join(payloads)).hexdigest()
         if identity==self.identity:
             self.mtime=mtime;self.plan=plan;return True
@@ -141,9 +178,9 @@ class GameSkinRelay:
             contexts[client]=pair
         if False not in contexts:raise ValueError('Verified server traffic secret is required')
         self.contexts=contexts;self.expected={key=='True':value for key,value in plan['expected_packet_numbers'].items()}
-        self.identity=identity;self.plan=plan;self.sent=False;self.mtime=mtime
+        self.identity=identity;self.plan=plan;self.sent=False;self.synced=False;self.mtime=mtime
         self.payloads=payloads;self.batch_index=0
-        self.status('armed',accessory_count=len(plan['added_accessories']),
+        self.status('armed',accessory_count=len(plan.get('added_accessories',[])),
                     clothing_count=len(plan.get('added_clothing',[])),
                     emote_count=len(plan.get('added_emotes',[])),batch_count=len(payloads))
         return True
@@ -165,12 +202,18 @@ class GameSkinRelay:
             # is covered when a diagnostic snapshot predates the live packet.
             plain_header,truncated=pair.recv.hp.remove(packet,1+cid_length)
             window=1<<(8*((plain_header[0]&3)+1))
-            for delta in (0,window,-window,2*window,-2*window,4*window,8*window,16*window,32*window,64*window,128*window,256*window):
+            offsets=[0]
+            limit=4 if self.synced else 64
+            for step in range(1,limit):
+                offsets.append(step*window)
+                if step<=4:offsets.append(-step*window)
+            for delta in offsets:
                 try:
                     header,payload,pn=pair.decrypt_packet(packet,1+cid_length,max(0,expected+delta))
                     break
                 except Exception:continue
             if payload is None:return original
+            self.synced=True
             self.expected[False]=pn+1
             addition=self.payloads[self.batch_index]
             updated=append_accessories(payload,addition,int(self.plan.get('datagram_flow_id',5)),
@@ -182,7 +225,7 @@ class GameSkinRelay:
             _,check,check_pn,_=pair.recv.decrypt_packet(encoded,1+cid_length,pn)
             if check!=updated or check_pn!=pn:raise ValueError('Re-encryption verification failed')
             self.batch_index+=1;self.sent=self.batch_index==len(self.payloads)
-            self.status('sent' if self.sent else 'sending',packet_number=pn,accessory_count=len(self.plan['added_accessories']),
+            self.status('sent' if self.sent else 'sending',packet_number=pn,accessory_count=len(self.plan.get('added_accessories',[])),
                         clothing_count=len(self.plan.get('added_clothing',[])),
                         emote_count=len(self.plan.get('added_emotes',[])),
                         added_bytes=len(encoded)-len(packet),appearance_verified=False,

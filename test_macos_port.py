@@ -120,8 +120,9 @@ class LauncherTests(unittest.TestCase):
             process.poll.return_value = None
             with patch.object(launcher, 'ROOT', root), \
                  patch.object(launcher.time, 'monotonic', side_effect=[0, 0, 2]), \
-                 patch.object(launcher.time, 'sleep'):
-                with self.assertRaises(TimeoutError):
+                 patch.object(launcher.time, 'sleep'), \
+                 patch.object(launcher.sys, 'platform', 'win32'):
+                with self.assertRaisesRegex(TimeoutError, 'Windows UAC.*windows-redirector.exe'):
                     launcher.wait_ready(process, 1)
             process.poll.return_value = 1
             with self.assertRaisesRegex(RuntimeError, 'exited'):

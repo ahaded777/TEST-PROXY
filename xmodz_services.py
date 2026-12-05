@@ -534,10 +534,7 @@ class XmodzLocalService:
         body_assets.validate_selection(model)
         return self._save_avatar(model)
 
-    def export_studio_preview(self, path):
-        self.require_user()
-        destination = Path(path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
+    def _safe_studio_model(self):
         model = avatar_model.canonical(self.avatar())
         body_assets.validate_selection(model)
         rig = str(model.get('playerAvatarType', 'R15')).upper()
@@ -565,7 +562,21 @@ class XmodzLocalService:
                 if safe_meta:
                     row['meta'] = safe_meta
             safe_model['assets'].append(row)
-        fixture = studio_avatar_fixture.fixture(safe_model, 'local_profile_preview')
+        return safe_model
+
+    def export_studio_preview(self, path):
+        self.require_user()
+        destination = Path(path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        safe_model = self._safe_studio_model()
+        rig = safe_model['playerAvatarType']
+        if rig == 'R6':
+            from r6_avatar_builder import build_r6_character
+            r6_build = build_r6_character(safe_model, model_root=self.inventory_path.parent / 'avatar-models')
+            fixture = studio_avatar_fixture.fixture(r6_build['adapted_model'], 'local_profile_preview')
+            fixture['r6_incompatible_assets'] = r6_build['incompatible_assets']
+        else:
+            fixture = studio_avatar_fixture.fixture(safe_model, 'local_profile_preview')
         fixture['cases'] = fixture['cases'][:1]
         fixture['cases'][0]['rigs'] = [rig]
         fixture['npc_recreations'] = 1
@@ -641,4 +652,60 @@ class XmodzLocalService:
             'updateAvatarConfig': {'emoteRequestModels': rows}}}, baseline)
         self.refresh()
         return self.emotes()
+
+    def rig_compatibility_matrix(self):
+        """Return cross-rig conversion projections for the active local avatar."""
+        self.require_user()
+        from avatar_rig_adapter import build_compatibility_matrix
+        return build_compatibility_matrix(self._safe_studio_model(), model_root=self.inventory_path.parent / 'avatar-models')
+
+    def export_multi_rig_studio_preview(self, destination):
+        """Export a Studio test place covering R15, converted R6, Custom AnimationConstraint, and SLIM."""
+        self.require_user()
+        import studio_avatar_fixture
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        safe_model = self._safe_studio_model()
+        data = studio_avatar_fixture.fixture(safe_model, 'local_multi_rig_preview', self.inventory_path.parent / 'avatar-models')
+        data['cases'] = []
+        data['npc_recreations'] = 1
+        data['body_previews'] = []
+        data['unavailable_previews'] = []
+        studio_avatar_fixture.add_rig_adapter_cases(data, self.inventory_path.parent / 'avatar-models')
+        studio_avatar_fixture.place(data, destination)
+        return {
+            'path': destination,
+            'rig_adapter_cases': len(data['rig_adapter_cases']),
+            'targets': [c['target'] for c in data['rig_adapter_cases']],
+            'account_writes': False,
+            'proxy_transport_tested': False,
+        }
+
+    def build_r6_avatar(self):
+        """Build and validate a 6-part R6 character plan for the active local outfit."""
+        self.require_user()
+        from r6_avatar_builder import build_r6_character
+        return build_r6_character(self._safe_studio_model(), model_root=self.inventory_path.parent / 'avatar-models')
+
+    def export_r6_experience(self, destination, allow_controlled_experience=False):
+        """Export a playable R6 Studio/controlled-experience place (.rbxlx)."""
+        self.require_user()
+        from r6_avatar_builder import export_r6_controlled_experience
+        exported = export_r6_controlled_experience(
+            self._safe_studio_model(),
+            destination,
+            model_root=self.inventory_path.parent / 'avatar-models',
+            allow_controlled_experience=allow_controlled_experience,
+        )
+        r6_build = exported['r6_build']
+        return {
+            'path': Path(exported['place']),
+            'rig_type': r6_build['rig_type'],
+            'valid_r6_rig': r6_build['valid_r6_rig'],
+            'applied_assets': r6_build['applied_assets'],
+            'incompatible_assets': r6_build['incompatible_assets'],
+            'ready_for_controlled_experience': r6_build['ready_for_controlled_experience'],
+            'account_writes': False,
+            'proxy_transport_tested': False,
+        }
 

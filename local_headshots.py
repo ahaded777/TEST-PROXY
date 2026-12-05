@@ -156,7 +156,7 @@ def render_offline(model,path):
     environment['XMODZ_DIAGNOSTICS_DIR']=str(ROOT)
     result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--render-stdin',str(path)],
         input=json.dumps(model),capture_output=True,text=True,env=environment,timeout=90,
-        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
+        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if result.returncode:
         errors=result.stderr.strip().splitlines()
         raise ValueError('Portrait renderer failed: '+(errors[-1][:160] if errors else str(result.returncode)))

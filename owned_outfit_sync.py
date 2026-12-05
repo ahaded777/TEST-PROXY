@@ -9,21 +9,63 @@ from pathlib import Path
 import subprocess
 import time
 import signal
+import os
+import sys
+import psutil
 
 from atomic_game_plan import publish
 from prepare_owned_game_preview import config_from_state, literal
+from xmodz_paths import diagnostics_root, project_root
 
 ROOT = Path(__file__).resolve().parent
 STORE_NAME = 'LocalOutfitSync_v1'
+WORKER_STARTED_AT = psutil.Process(os.getpid()).create_time()
+
+
+def data_root(root=ROOT):
+    root=Path(root)
+    return diagnostics_root() if root.resolve()==project_root() else root/'diagnostics'
+
+
+def stop_requested(root):
+    try:
+        value = json.loads((data_root(root)/'owned-game-sync/stop-request.json').read_text())
+        return value.get('pid') == os.getpid() and value.get('created_at') == WORKER_STARTED_AT
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def stop(root=ROOT, timeout=30):
+    """Ask only this workspace's verified worker to unwind its Studio bridge."""
+    from roblox_runtime import project_process
+    root = Path(root)
+    pidfile = root/'owned-outfit-sync.pid'
+    try:
+        process = project_process(pidfile.read_text().strip(), 'owned_outfit_sync.py', root)
+    except OSError:
+        return False
+    if process is None:
+        return False
+    try:
+        publish(data_root(root)/'owned-game-sync/stop-request.json',
+                {'pid': process.pid, 'created_at': process.create_time()})
+        process.wait(timeout=timeout)
+    except psutil.NoSuchProcess:
+        pass
+    except psutil.TimeoutExpired:
+        raise RuntimeError('Outfit worker is still shutting down; no unrelated process was stopped') from None
+    pidfile.unlink(missing_ok=True)
+    return True
 
 
 def selection(root=ROOT):
     root = Path(root)
-    target = json.loads((root/'diagnostics/owned-game-preview/target-private.json').read_text())
-    state = json.loads((root/'diagnostics/local-inventory.json').read_text())
+    data=data_root(root)
+    target = json.loads((data/'owned-game-preview/target-private.json').read_text())
+    state = json.loads((data/'local-inventory.json').read_text())
     if state.get('activeUserId') != target['userId']:
         raise ValueError('Active account does not own the configured sync target')
-    config, _ = config_from_state(state, root/'diagnostics/avatar-models')
+    config, _ = config_from_state(state, data/'avatar-models')
     config['formatVersion'] = 1
     config['selectedAssetCount'] = len(state['localAvatars'][str(target['userId'])].get('assets', []))
     return target, config
@@ -73,20 +115,55 @@ def parse_result(text, fingerprint, revision):
     raise RuntimeError('Studio did not confirm this exact outfit update')
 
 
-def studio_command(root, target, script, output):
-    candidates = [Path('/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio'),
-                  Path.home()/'Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio']
+def studio_executable(platform=None, override=None, local_app_data=None):
+    platform = platform or sys.platform
+    configured = override or os.environ.get('XMODZ_ROBLOX_STUDIO')
+    name = 'RobloxStudioBeta.exe' if platform == 'win32' else 'RobloxStudio'
+    if configured:
+        candidate = Path(os.path.expandvars(configured)).expanduser()
+        if candidate.suffix == '.app':
+            candidate = candidate/'Contents/MacOS/RobloxStudio'
+        elif candidate.is_dir():
+            candidate = candidate/name
+        if not candidate.is_file() or candidate.name != name:
+            raise RuntimeError('XMODZ_ROBLOX_STUDIO must identify the intended installed Studio executable')
+        return candidate.resolve()
+    if platform == 'win32':
+        local = Path(local_app_data or os.environ.get('LOCALAPPDATA') or Path.home()/'AppData/Local')
+        candidates = [p for vendor in ('Roblox', 'Fishstrap', 'Bloxstrap')
+                      for p in (local/vendor/'Versions').glob('*/RobloxStudioBeta.exe') if p.is_file()]
+        candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    elif platform == 'darwin':
+        candidates = [Path('/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio'),
+                      Path.home()/'Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio']
+    else:
+        raise RuntimeError('Studio sync supports Windows and macOS')
     executable = next((p for p in candidates if p.is_file()), None)
     if executable is None:
         raise RuntimeError('Roblox Studio is required for the authenticated outfit sync helper')
-    return [str(executable), '--background', '--task', 'RunScript', '--placeId', str(target['placeId']),
+    return executable.resolve()
+
+
+def studio_process_options():
+    if sys.platform == 'win32':
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        return {'startupinfo': startup, 'creationflags': subprocess.CREATE_NO_WINDOW}
+    return {'start_new_session': True}
+
+
+def studio_command(root, target, script, output):
+    executable = studio_executable()
+    return [str(executable), *(['--background'] if sys.platform == 'darwin' else []),
+            '--task', 'RunScript', '--placeId', str(target['placeId']),
             '--universeId', str(target['universeId']), '--runScriptFile', str(script),
             '--outputFile', str(output), '--quitAfterExecution']
 
 
 def upload(target, config, root=ROOT, timeout=70):
     root = Path(root)
-    output = root/'diagnostics/owned-game-sync'
+    output = data_root(root)/'owned-game-sync'
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
     output.chmod(0o700)
     revision = time.time_ns() // 1000
@@ -100,7 +177,7 @@ def upload(target, config, root=ROOT, timeout=70):
     try:
         with log.open('w') as stdout, (run/'studio-stderr.log').open('w') as stderr:
             process = subprocess.Popen(command, cwd=root, stdout=stdout, stderr=stderr,
-                                       stdin=subprocess.DEVNULL, start_new_session=True)
+                                       stdin=subprocess.DEVNULL, **studio_process_options())
             publish(output/'studio-job.json', {'pid':process.pid, 'command':command,
                                                'fingerprint':config['fingerprint'], 'revision':revision})
             deadline = time.monotonic() + timeout
@@ -121,7 +198,7 @@ def upload(target, config, root=ROOT, timeout=70):
 
 
 def status(root, phase, **fields):
-    publish(Path(root)/'diagnostics/owned-game-sync/status.json', {
+    publish(data_root(root)/'owned-game-sync/status.json', {
         'phase':phase, 'observed_at':time.time(), 'account_avatar_saved':False,
         'place_republished':False, 'live_appearance_verified':False, **fields})
 
@@ -135,6 +212,9 @@ def watch(root=ROOT, once=False, debounce=.25):
     last_error = None
     status(root, 'waiting_for_selection')
     while True:
+        if stop_requested(root):
+            status(root, 'stopped')
+            return None
         try:
             target, config = selection(root)
             fingerprint = config['fingerprint']
@@ -166,10 +246,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--once', action='store_true')
     parser.add_argument('--legacy-worker', action='store_true', help='Use a separate Studio upload process per selection')
+    parser.add_argument('--stop', action='store_true', help='Gracefully stop this workspace\'s configured outfit worker')
     args = parser.parse_args()
-    def stop(signum, frame):
+    if args.stop:
+        print('Outfit worker stopped.' if stop() else 'No matching outfit worker is running.')
+        return
+    def handle_stop(signum, frame):
         raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGTERM, handle_stop)
     try:
         if args.once or args.legacy_worker:
             watch(once=args.once)

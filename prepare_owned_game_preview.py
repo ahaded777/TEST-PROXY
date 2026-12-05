@@ -10,7 +10,12 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from studio_avatar_fixture import fixture,place,_item,ROOT
+from studio_avatar_fixture import fixture,place,_item,ROOT,SCALARS,ACCESSORIES
+from xmodz_paths import diagnostics_root,project_root
+
+
+def state_root():
+    return diagnostics_root() if ROOT.resolve()==project_root() else ROOT/'diagnostics'
 
 REQUIRED_STUDIO_SOURCES = (
     'LocalAvatarSource.server.luau', 'LocalAvatarPreview.client.luau',
@@ -35,13 +40,48 @@ def config_from_state(state,model_root):
     if type(identifier)!=int or identifier<=0:raise ValueError('Active account required')
     model=state.get('localAvatars',{}).get(str(identifier))
     if not model:raise ValueError('Active account has no selected outfit')
-    data=fixture(model,'local_owned_game_preview',model_root)
-    spec=data['cases'][0]['description']
-    if spec['unsupported']:raise ValueError('Selected outfit has unsupported metadata')
     rig=model.get('playerAvatarType')
     if rig not in ('R6','R15'):raise ValueError('Selected rig is required')
+    if rig=='R6':
+        from r6_avatar_builder import build_r6_character
+        r6_build=build_r6_character(model,model_root=model_root)
+        data=fixture(r6_build['adapted_model'],'local_owned_game_preview',model_root)
+        spec=r6_build['description']
+    else:
+        data=fixture(model,'local_owned_game_preview',model_root)
+        spec=data['cases'][0]['description']
+    if spec['unsupported']:raise ValueError('Selected outfit has unsupported metadata')
+    saved=state.get('localAvatarSelections',{}).get(str(identifier),{})
+    revision=saved.get('revision',0) if saved.get('fingerprint')==data['avatar_fingerprint'] else 0
     return {'enabled':True,'userId':identifier,'testInStudio':True,'rig':rig,
-        'fingerprint':data['avatar_fingerprint'],'description':spec},data
+        'fingerprint':data['avatar_fingerprint'],'selectionRevision':revision,'description':spec},data
+
+
+def compatibility(data, rig, model_root):
+    """Describe projection coverage without asserting ownership or native render success."""
+    rows=[]
+    failures={}
+    for issue in data['cases'][0]['description']['unsupported']:
+        failures.setdefault(issue['asset_id'],[]).append(issue['reason'])
+    for asset in data['source_model'].get('assets',[]):
+        identifier=asset['id'];kind=asset.get('assetType',{}).get('id')
+        reasons=failures.get(identifier,[])
+        category=SCALARS.get(kind) or ACCESSORIES.get(kind) or 'Unknown'
+        if reasons:
+            status='missing_resources' if any('model evidence' in r for r in reasons) else 'unsupported'
+        elif rig=='R6' and (64<=kind<=72 or data['accessory_layering'].get(identifier)):
+            status='unsupported'; reasons=['Layered rendering requires a compatible R15 rig']
+        elif category.endswith('Animation'):
+            status='partially_supported'; reasons=['Description retained; private visual mirrors gameplay poses, not selected animation packs']
+        else:
+            status='requires_experience_developer_integration'
+            reasons=['Engine construction, client resource loading, and attachment audits must pass in the integrated experience']
+        rows.append({'asset_id':identifier,'asset_type_id':kind,'category':category,
+                     'layered':64<=kind<=72 or data['accessory_layering'].get(identifier) is True,
+                     'classification':status,'reasons':reasons,
+                     'metadata_available':True,'cached_model_available':(Path(model_root)/f'{identifier}.rbxm').is_file(),
+                     'engine_render_verified':False,'ownership_asserted':False})
+    return rows
 
 
 def script(parent,cls,name,source,referent):
@@ -55,8 +95,8 @@ def prepare(output):
     missing = missing_studio_sources()
     if missing:
         raise FileNotFoundError('Optional upstream Studio sources are missing: ' + ', '.join(missing))
-    state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
-    config,data=config_from_state(state,ROOT/'diagnostics/avatar-models')
+    state=json.loads((state_root()/'local-inventory.json').read_text())
+    config,data=config_from_state(state,state_root()/'avatar-models')
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     config_source='return game:GetService("HttpService"):JSONDecode('+literal(json.dumps(config,separators=(',',':')))+')\n'
     alternative_state=copy.deepcopy(state)
@@ -68,7 +108,7 @@ def prepare(output):
         if asset.get('assetType',{}).get('id') in (8,41) and not data['accessory_layering'].get(asset['id']):
             asset.setdefault('meta',{}).update(position=[0,.05,0],rotation=[0,15,0],scale=[1.05,1.05,1.05])
             break
-    alternative,_=config_from_state(alternative_state,ROOT/'diagnostics/avatar-models')
+    alternative,_=config_from_state(alternative_state,state_root()/'avatar-models')
     alternative_source='return game:GetService("HttpService"):JSONDecode('+literal(json.dumps(alternative,separators=(',',':')))+')\n'
     source=(ROOT/'studio/LocalAvatarSource.server.luau').read_text()
     client=(ROOT/'studio/LocalAvatarPreview.client.luau').read_text()
@@ -119,7 +159,8 @@ def prepare(output):
     report={'scope':'owned_game_local_preview_preparation','selected_assets':len(data['source_model']['assets']),
         'accessories':len(config['description']['accessories']),'rig':config['rig'],
         'fingerprint':config['fingerprint'],'published':False,'account_writes':False,
-        'automatically_follows_proxy_selection':False,'native_player_test_passed':False}
+        'automatically_follows_proxy_selection':False,'native_player_test_passed':False,
+        'compatibility':compatibility(data,config['rig'],state_root()/'avatar-models')}
     (output/'preparation.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
 
@@ -127,7 +168,7 @@ def prepare(output):
 def prepare_install(output):
     output=Path(output)
     target=json.loads((output/'target-private.json').read_text())
-    state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
+    state=json.loads((state_root()/'local-inventory.json').read_text())
     if target['userId']!=state['activeUserId']:raise ValueError('Target belongs to a different active account')
     context='''
 assert(game:GetService("RunService"):IsStudio(),"Studio required")
@@ -187,6 +228,6 @@ emit({scope="OwnedGamePreviewInstallation",complete=true,results={{case="Install
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,default=ROOT/'diagnostics/owned-game-preview')
+    parser.add_argument('--output',type=Path,default=state_root()/'owned-game-preview')
     parser.add_argument('--prepare-install',action='store_true',help='Prepare guarded installer and read-only editor access check')
     args=parser.parse_args();print(json.dumps(prepare_install(args.output) if args.prepare_install else prepare(args.output)))

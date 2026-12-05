@@ -6,7 +6,7 @@ This document separates model/API coverage from native rendering coverage. “In
 
 ## Compatibility matrix
 
-The [body integration report](BODY_PREVIEW_WORKFLOW.md) adds offline R15 rigid/R6 CharacterMesh planning and verified supported Studio NPC cases. This matrix's experimental in-game column refers to Roblox Player; Studio NPC success does not enable live body replacement.
+The [body integration report](BODY_PREVIEW_WORKFLOW.md) adds offline R15 rigid/R6 CharacterMesh planning and verified supported Studio NPC cases. See [R6 Avatar Support](R6_AVATAR_SUPPORT.md) for the dedicated R6 builder, R15-to-R6 filtering, and controlled-experience R6 player workflow. This matrix's experimental in-game column refers to Roblox Player; Studio NPC success does not enable live body replacement.
 
 | Component | Local model/editor/profile response path | Experimental in-game path |
 | --- | --- | --- |

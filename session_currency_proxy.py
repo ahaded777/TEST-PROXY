@@ -1009,6 +1009,7 @@ class Relay:
             if local_headshots.enabled():hosts.add('thumbnails.roblox.com')
         collect_assets=self.capture_avatar_assets and (not avatar_asset_capture.PORTRAIT_ONLY or not local_headshots.ready())
         asset_host=bool(hello and collect_assets and hello.sni in ('assetdelivery.roblox.com','assetgame.roblox.com'))
+        join_host=bool(hello and self.capture_avatar_assets and hello.sni=='gamejoin.roblox.com')
         page_host=bool(hello and cosmetic_preview.enabled() and hello.sni in cosmetic_preview.HOSTS)
         # Embedded-browser traffic is only handled for the HTML frontend. API,
         # billing, eligibility and unrelated hosts retain their original bytes.
@@ -1016,16 +1017,19 @@ class Relay:
         if page_host:hosts.add(hello.sni)
         if asset_host:
             hosts.add(hello.sni)
+        if join_host:
+            hosts.add(hello.sni)
         if hello and hello.sni in hosts:
             data.context.server.address = (hello.sni, 443)
-            session=Session(hello, self.keys, self.output, self.balance, bool(getattr(self,'clothing_preview',None)) if asset_host else self.edit,
-                            False if asset_host or page_host else self.simulate_purchases,
-                            False if page_host else self.capture_purchases,
-                            None if asset_host or page_host else self.inventory)
+            session=Session(hello, self.keys, self.output, self.balance,
+                            False if join_host else bool(getattr(self,'clothing_preview',None)) if asset_host else self.edit,
+                            False if asset_host or page_host or join_host else self.simulate_purchases,
+                            False if page_host or join_host else self.capture_purchases,
+                            None if asset_host or page_host or join_host else self.inventory)
             session.page_preview=page_host
             session.balance_display = getattr(self, 'balance_display', None)
-            session.native_wallet = self if self.inventory and self.simulate_purchases else None
-            session.capture_avatar_assets=asset_host
+            session.native_wallet = self if self.inventory and self.simulate_purchases and not join_host else None
+            session.capture_avatar_assets=asset_host or join_host
             session.clothing_preview=getattr(self,'clothing_preview',None) if asset_host else None
             self.sessions[data.context.client.id]=session
             data.layer = TCPLayer(data.context)
