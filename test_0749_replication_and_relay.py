@@ -363,6 +363,13 @@ class Replication0749Tests(unittest.TestCase):
 
                 self.assertEqual(dict(failures), {})
                 self.assertTrue(relay.sent)
+                # Finishing the appearance must not stop counter observation;
+                # the next respawn can occur far beyond the capture's epoch.
+                live_pn=pn+200
+                live_header=bytes([0x41])+(b's'*8)+(live_pn&65535).to_bytes(2,'big')
+                idle_packet=sender.send.encrypt_packet(live_header,b'\x01',live_pn)
+                self.assertEqual(relay.process(flow_obj,SimpleNamespace(content=idle_packet,from_client=False)),idle_packet)
+                self.assertEqual(relay.expected[False],live_pn+1)
                 status = json.loads((root / 'diagnostics/game-skin-status.json').read_text())
                 self.assertEqual(status['phase'], 'sent')
                 self.assertFalse(status['appearance_verified'])
@@ -1083,6 +1090,12 @@ class Synthetic0749BodyTests(unittest.TestCase):
         }
         instances = list(base.instances)
         all_props = list(base.properties)
+        model_inst = next(i for i in instances if i.name == 'Model')
+        if not any(p.name == 'PrimaryPart' for p in model_inst.properties):
+            prop = SchemaProperty(name='PrimaryPart', type_id=28, type_name='Instance', enum_id=0,
+                                  network_id=len(all_props), instance_name='Model')
+            all_props.append(prop)
+            model_inst.properties.append(prop)
         # Extend HumanoidDescription with slim appearance properties.
         hd_inst = next(i for i in instances if i.name == 'HumanoidDescription')
         for pname, tid in (
@@ -1161,7 +1174,7 @@ class Synthetic0749BodyTests(unittest.TestCase):
         self.assertEqual(hd_props['Shirt'], '9003')
         self.assertEqual(hd_props['Pants'], '9004')
 
-    def _run_slim_capture_case(self, include_companion):
+    def _run_slim_capture_case(self, include_companion, accessory_attachment='HatAttachment', described_hat=False):
         schema = self._slim_schema()
         uid = 4242
         hat_xml = '''<roblox><Item class="Accessory"><Properties><string name="Name">TopHat</string></Properties>
@@ -1170,6 +1183,7 @@ class Synthetic0749BodyTests(unittest.TestCase):
               <CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame>
             </Properties></Item>
           </Item></Item></roblox>'''
+        hat_xml = hat_xml.replace('HatAttachment', accessory_attachment)
         shirt_xml = '<roblox><Item class="Shirt"><Properties><string name="Name">Shirt</string><Content name="ShirtTemplate"><url>http://www.roblox.com/asset/?id=88001</url></Content></Properties></Item></roblox>'
         avatar = {
             'playerAvatarType': 'R6',
@@ -1205,7 +1219,7 @@ class Synthetic0749BodyTests(unittest.TestCase):
             char_id, hum_id, desc_id = 100, 101, 102
             records = [
                 builder.make_instance(schema, 'Player', 90, 1, {'Name': 'PlayerOne', 'UserId': uid}, new_tag=0xe1),
-                builder.make_instance(schema, 'Model', char_id, 2, {'Name': 'PlayerOne'}, new_tag=0xe1),
+                builder.make_instance(schema, 'Model', char_id, 2, {'Name': 'PlayerOne', 'PrimaryPart': 199}, new_tag=0xe1),
                 builder.make_instance(schema, 'Humanoid', hum_id, char_id, {'Name': 'Humanoid'}, new_tag=0xe1),
                 builder.make_instance(schema, 'HumanoidDescription', desc_id, hum_id, {'MoodAnimation': 10647852134}, new_tag=0xe1),
                 builder.make_instance(schema, 'BodyPartDescription', 103, desc_id, {'AssetId': 999, 'BodyPart': 1}, new_tag=0xe1),
@@ -1213,6 +1227,8 @@ class Synthetic0749BodyTests(unittest.TestCase):
                 builder.make_instance(schema, 'Shirt', 105, char_id, {'Name': 'Shirt', 'ShirtTemplateContent': 'rbxassetid://1'}, new_tag=0xe1),
                 builder.make_prop_update(schema, 90, 'Player', 'Character', char_id, prop_tag=0xe7),
             ]
+            if described_hat:
+                records.append(builder.make_instance(schema, 'AccessoryDescription', 106, desc_id, {'AssetId': 5002}, new_tag=0xe1))
             if include_companion:
                 records.extend([
                     builder.make_instance(schema, 'ReplicatedStorage', 200, 1, {'Name': 'ReplicatedStorage'}, new_tag=0xe1),
@@ -1221,6 +1237,11 @@ class Synthetic0749BodyTests(unittest.TestCase):
                     builder.make_instance(schema, 'Humanoid', 203, 202, {'Name': 'Humanoid'}, new_tag=0xe1),
                     builder.make_instance(schema, 'Part', 204, 202, {'Name': 'HumanoidRootPart'}, new_tag=0xe1),
                 ])
+                if described_hat:
+                    records.extend([
+                        builder.make_instance(schema, 'HumanoidDescription', 205, 203, {'Name': 'HumanoidDescription'}, new_tag=0xe1),
+                        builder.make_instance(schema, 'AccessoryDescription', 206, 205, {'AssetId': 5002}, new_tag=0xe1),
+                    ])
                 r15_names = (
                     'Head', 'UpperTorso', 'LowerTorso', 'LeftUpperArm', 'LeftLowerArm', 'LeftHand',
                     'RightUpperArm', 'RightLowerArm', 'RightHand', 'LeftUpperLeg', 'LeftLowerLeg',
@@ -1309,25 +1330,23 @@ class Synthetic0749BodyTests(unittest.TestCase):
                 self.assertEqual(dict(failures), {})
                 return plan, replayed
 
-    def test_live_0749_slim_shell_without_companion_and_relay(self):
-        plan, replayed = self._run_slim_capture_case(include_companion=False)
-        self.assertNotIn('companion_character_reference', plan)
-        self.assertNotIn('p:0x00000067', replayed)
-        self.assertNotIn('p:0x00000068', replayed)
-        desc_children = [r for r in replayed.values() if r.get('parent') == 'p:0x00000066']
-        self.assertEqual(len([r for r in desc_children if r['class'] == 'BodyPartDescription']), 2)
-        self.assertEqual(len([r for r in desc_children if r['class'] == 'AccessoryDescription']), 1)
-        root_children = [r for r in replayed.values() if r.get('parent') == 'p:0x00000064']
-        self.assertEqual(len([r for r in root_children if r['class'] == 'BodyColors']), 1)
-        phys_acc = [r for r in root_children if r['class'] == 'Accessory']
-        self.assertEqual(len(phys_acc), 1)
-        acc_props = {p['name']: p['value'] for p in phys_acc[0]['properties']}
-        self.assertEqual(acc_props['BackendAccoutrementState'], '0')
+    def test_slim_shell_without_verified_mount_cannot_spawn_falling_accessories(self):
+        with self.assertRaisesRegex(ValueError, 'Character attachment missing'):
+            self._run_slim_capture_case(include_companion=False)
 
     def test_live_0749_slim_shell_with_botskins_companion_and_relay(self):
         plan, replayed = self._run_slim_capture_case(include_companion=True)
         comp_ref = plan.get('companion_character_reference')
         self.assertEqual(comp_ref, 'p:0x000000CA')
+        self.assertEqual(plan['added_accessories'][0]['mount_reference'], 'p:0x000000C7')
+        self.assertEqual(plan['added_accessories'][0]['mount_mode'], 'primary_part_relative')
+        shell_accessories = [r for r in replayed.values() if r['class'] == 'Accessory' and r.get('parent') == 'p:0x00000064']
+        self.assertEqual(len(shell_accessories), 1)
+        props = {p['name']: p['value'] for p in shell_accessories[0]['properties']}
+        self.assertEqual(props['BackendAccoutrementState'], '4')
+        handle_refs = {r['reference'] for r in replayed.values() if r.get('parent') == shell_accessories[0]['reference'] and r['class'] == 'Part'}
+        weld = next(r for r in replayed.values() if r['class'] == 'Weld' and r.get('parent') in handle_refs)
+        self.assertEqual({p['name']: p['value'] for p in weld['properties']}['Part1'], 'p:0x000000C7')
         comp_children = [r for r in replayed.values() if r.get('parent') == comp_ref]
         self.assertTrue(any(r['class'] == 'Accessory' for r in comp_children))
         self.assertTrue(any(r['class'] == 'Shirt' for r in comp_children))
@@ -1340,6 +1359,23 @@ class Synthetic0749BodyTests(unittest.TestCase):
         self.assertEqual({p['name']: p['value'] for p in preview_heads[0]['properties']}['MeshContent']['uri'], 'rbxassetid://79001')
         old_head = next(r for r in comp_children if r['class'] == 'MeshPart' and r.get('name') == "'Head'")
         self.assertEqual({p['name']: p['value'] for p in old_head['properties']}['Transparency'], '1.000000')
+
+    def test_slim_companion_missing_accessory_mount_cannot_silently_arm_partial_outfit(self):
+        with self.assertRaisesRegex(ValueError, 'Character attachment missing: MissingMountAttachment'):
+            self._run_slim_capture_case(include_companion=True, accessory_attachment='MissingMountAttachment')
+
+    def test_slim_description_only_accessory_is_created_on_companion_rig(self):
+        plan, replayed = self._run_slim_capture_case(include_companion=True, described_hat=True)
+        companion_ref = plan['companion_character_reference']
+        accessories = [row for row in replayed.values()
+                       if row['class'] == 'Accessory' and row.get('parent') == companion_ref]
+        self.assertEqual(len(accessories), 1)
+        props = {p['name']: p['value'] for p in accessories[0]['properties']}
+        self.assertEqual(props['SourceAssetId'], '5002')
+        handles = {row['reference'] for row in replayed.values()
+                   if row.get('parent') == accessories[0]['reference'] and row['class'] == 'Part'}
+        self.assertTrue(any(row['class'] == 'Weld' and row.get('parent') in handles
+                            for row in replayed.values()))
 
 
 if __name__ == '__main__':

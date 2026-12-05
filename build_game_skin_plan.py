@@ -287,6 +287,26 @@ def _find_companion_character(all_instances,own,root_ref,saved):
     return comp_ref,comp_own,info
 
 
+def _present_accessory_ids(target_own,target_root_ref):
+    """A description is a request, not proof of a physical Accessory instance."""
+    physical={item['reference']:item for item in target_own
+              if item['class']=='Accessory' and item.get('parent')==target_root_ref}
+    present=set()
+    for item in physical.values():
+        for prop in item.get('properties',()):
+            if prop['name']=='SourceAssetId' and str(prop.get('value','')).isdigit():
+                aid=int(prop['value'])
+                if aid>0:present.add(aid)
+    for item in target_own:
+        if item['class']!='AccessoryDescription':continue
+        props={p['name']:p.get('value') for p in item.get('properties',())}
+        instance=str(props.get('Instance','')).split()
+        if instance and instance[0] in physical and str(props.get('AssetId','')).isdigit():
+            aid=int(props['AssetId'])
+            if aid>0:present.add(aid)
+    return present
+
+
 def _removed_accessories_for(target_own,target_root_ref,selected_ids,replace_server):
     removed=[]
     unlinked_present=set()
@@ -391,7 +411,49 @@ def _root_world_position(root_item):
     return [0.0,0.0,0.0]
 
 
-def _append_physical_accessories(schema,target_own,target_root_ref,target_root_int,avatar,acc_assets,socket_attachments,identifiers,next_id,new_tag,cand_protocol,payload,allow_missing_mount=False):
+def _slim_primary_mounts(own,root_ref,companion_own,companion_ref):
+    """Bind rigid cosmetics to the captured PrimaryPart using companion socket frames.
+
+    SLIM can omit limb instances while still supplying a real PrimaryPart
+    reference. This fallback follows that part, not individual limb animation.
+    Never infer instance IDs or invent a rig when these inputs are missing.
+    """
+    if not companion_own:return {}
+    from body_0749 import _parse_cframe, _prop_map, _cf_matrix
+    root=next((r for r in own if r['reference']==root_ref),None)
+    primary=next((p.get('value') for p in (root or {}).get('properties',()) if p['name']=='PrimaryPart'),None)
+    if not isinstance(primary,str) or not primary.startswith('p:0x'):return {}
+    primary=primary.split()[0]
+    try:primary_id=int(primary.split('0x')[1],16)
+    except ValueError:return {}
+    if primary_id<=0:return {}
+    parts={r['reference']:r for r in companion_own
+           if r['class'] in ('Part','MeshPart') and r.get('parent')==companion_ref}
+    roots=[r for r in parts.values() if (r.get('name') or '').strip("'\"")=='HumanoidRootPart']
+    if len(roots)!=1:return {}
+    root_frame=_parse_cframe(_prop_map(roots[0]))
+    # Imported companion roots can be flipped while their visible bind pose
+    # is upright. The live Humanoid PrimaryPart uses the body's upright axes.
+    # Use the torso basis and the root's position rather than that hidden flip.
+    torsos=[r for r in parts.values() if (r.get('name') or '').strip("'\"") in ('LowerTorso','Torso')]
+    if len(torsos)==1:
+        root_frame['rotation']=_parse_cframe(_prop_map(torsos[0]))['rotation']
+    inverse_root=np.linalg.inv(_cf_matrix(root_frame))
+    mounts={}
+    for attachment in companion_own:
+        if attachment['class']!='Attachment' or attachment.get('parent') not in parts:continue
+        name=(attachment.get('name') or '').strip("'\"")
+        if not name or name.endswith('RigAttachment'):continue
+        part=parts[attachment['parent']]
+        frame=inverse_root@_cf_matrix(_parse_cframe(_prop_map(part)))@_cf_matrix(_parse_cframe(_prop_map(attachment)))
+        if not np.isfinite(frame).all():raise ValueError('Non-finite companion accessory socket')
+        if name in mounts:raise ValueError('Ambiguous companion accessory socket: '+name)
+        mounts[name]={'part':{'reference':primary,'instance_id':primary_id,'name':"'PrimaryPart'",'properties':[]},
+                      'frame':{'position':frame[:3,3].tolist(),'rotation':frame[:3,:3].reshape(-1).tolist()}}
+    return mounts
+
+
+def _append_physical_accessories(schema,target_own,target_root_ref,target_root_int,avatar,acc_assets,socket_attachments,identifiers,next_id,new_tag,cand_protocol,payload,primary_mounts=None):
     if not acc_assets:
         return next_id,[]
     by_ref={item['reference']:item for item in target_own}
@@ -404,21 +466,34 @@ def _append_physical_accessories(schema,target_own,target_root_ref,target_root_i
     acc_schema={p.name for p in acc_cls.properties} if acc_cls else set()
     for asset in acc_assets:
         models=read_model(_data_root()/f'avatar-models/{asset["id"]}.rbxm')
-        attachment=next(item for item in models if item['class']=='Attachment')
-        mesh=next((item for item in models if item['class']=='SpecialMesh'),None)
         handle=next(item for item in models if item['class'] in ('Part','MeshPart') and item['properties'].get('Name')=='Handle')
+        attachment=next(item for item in models if item['class']=='Attachment' and item.get('parent')==handle['id'])
+        mesh=next((item for item in models if item['class']=='SpecialMesh' and item.get('parent')==handle['id']),None)
         layers=[item for item in models if item['class']=='WrapLayer' and item.get('parent')==handle['id']]
-        surfaces=[item for item in models if item['class']=='SurfaceAppearance' and item.get('parent')==handle['id']]
+        surfaces=[mapped for item in models if item['class']=='SurfaceAppearance' and item.get('parent')==handle['id']
+                  for mapped in [surface_appearance_properties(schema,item['properties'])] if mapped is not None]
         accessory=next(item for item in models if item['class']=='Accessory')
         match=next((item for item in target_own if item['class']=='Attachment'
                     and (item['name'] or '').strip("'")==attachment['properties']['Name']
                     and by_ref.get(item['parent'],{}).get('class') in ('Part','MeshPart')
                     and by_ref.get(item['parent'],{}).get('parent')==target_root_ref),None)
-        if not match and not allow_missing_mount:
-            raise ValueError(f'Character attachment missing: {attachment["properties"]["Name"]}')
         att_name=attachment['properties']['Name']
+        # A replacement head/body can introduce sockets absent from the old
+        # server mesh. Its validated local socket is sufficient for a Weld;
+        # requiring an old Attachment discards otherwise compatible accessories.
+        replacement_mount=None
+        if match is None:
+            replacement_mount=next((item for item in target_own
+                if item['class'] in ('Part','MeshPart') and item.get('parent')==target_root_ref
+                and att_name in socket_attachments.get((item.get('name') or '').strip("'\""),{})),None)
+        primary_mount=(primary_mounts or {}).get(att_name)
+        if match is None and replacement_mount is None and primary_mount is None:
+            raise ValueError(f'Character attachment missing: {att_name}')
         if match is not None:
             mount=by_ref[match['parent']]
+        else:
+            mount=replacement_mount
+        if mount is not None:
             mount_name=(mount.get('name') or '').strip("'\"")
             if mount_name in socket_attachments and att_name in socket_attachments[mount_name]:
                 socket_cf=cframe(socket_attachments[mount_name][att_name])
@@ -427,16 +502,16 @@ def _append_physical_accessories(schema,target_own,target_root_ref,target_root_i
             mount_cf=next((prop for prop in mount['properties'] if prop['name']=='CFrame'),None)
             position=list(struct.unpack('<3f',bytes.fromhex(mount_cf['encoded_hex'])[:12])) if mount_cf else root_pos
         else:
-            mount=None;socket_cf=None;position=list(root_pos)
-        scale=float(avatar.get('scales',{}).get('head',1)) if 'Hair' in att_name or 'Hat' in att_name else 1
-        record_count=(4 if mount is not None else 3)+bool(mesh)+len(layers)+len(surfaces)
+            if layers or asset['assetType']['id'] in range(64,73):
+                raise ValueError('Layered accessories require a limb socket; PrimaryPart fallback is rigid-only')
+            mount=primary_mount['part'];socket_cf=cframe(primary_mount['frame']);position=list(root_pos)
+        head_socket=att_name in ('HairAttachment','HatAttachment','FaceCenterAttachment','FaceFrontAttachment')
+        scale=float(avatar.get('scales',{}).get('head',1)) if head_socket else 1
+        if not np.isfinite(scale) or scale<=0:raise ValueError('Invalid accessory head scale')
+        record_count=4+bool(mesh)+len(layers)+len(surfaces)
         ids=list(range(next_id,next_id+record_count));next_id+=record_count
-        if mount is not None:
-            acc_id,handle_id,attach_id,weld_id=ids[:4]
-            extras=iter(ids[4:])
-        else:
-            acc_id,handle_id,attach_id=ids[:3];weld_id=None
-            extras=iter(ids[3:])
+        acc_id,handle_id,attach_id,weld_id=ids[:4]
+        extras=iter(ids[4:])
         mesh_id=next(extras) if mesh else None
         if identifiers.intersection(ids):raise ValueError('Instance ID collision')
         identifiers.update(ids)
@@ -448,13 +523,20 @@ def _append_physical_accessories(schema,target_own,target_root_ref,target_root_i
         if 'AttachmentPoint' in acc_schema:
             acc_props['AttachmentPoint']=asset_cf
         if 'BackendAccoutrementState' in acc_schema:
-            acc_props['BackendAccoutrementState']=4 if mount is not None else 0
+            acc_props['BackendAccoutrementState']=4
         payload+=make_instance(schema,'Accessory',acc_id,target_root_int,acc_props,new_tag=new_tag,protocol=cand_protocol)
         part_props={'Anchored':False,
             'CanCollide':False,'CanQuery':False,'CanTouch':False,'Massless':True,'RootPriority':-127,
             'CFrame':{'position':position,'rotation':np.eye(3).reshape(-1).tolist()},
             'size':[x*scale for x in handle['properties']['size']],'Color3uint8':[255,255,255],
-            'Name':'Handle','numExpectedDirectChildren':(2 if mount is not None else 1)+bool(mesh)+len(layers)+len(surfaces)}
+            'Name':'Handle','numExpectedDirectChildren':2+bool(mesh)+len(layers)+len(surfaces)}
+        # Asset tint, transparency and material are part of the appearance.
+        # Replacing every Handle with opaque white loses hair shades, neon and
+        # transparent details even when its mesh and texture load correctly.
+        handle_schema={p.name for cls in schema.instances if cls.name==handle['class'] for p in cls.properties}
+        for key in ('Color3uint8','Transparency','Reflectance','Material'):
+            if key in handle['properties'] and key in handle_schema:
+                part_props[key]=handle['properties'][key]
         if handle['class']=='MeshPart':
             hp=handle['properties']
             part_props.update({'MeshContent':hp.get('MeshId',hp.get('MeshContent')) or '',
@@ -477,10 +559,9 @@ def _append_physical_accessories(schema,target_own,target_root_ref,target_root_i
                 'VertexColor':mesh_props['VertexColor'],'Name':'SpecialMesh'},new_tag=new_tag,protocol=cand_protocol)
         payload+=make_instance(schema,'Attachment',attach_id,handle_id,
             {'CFrame':asset_cf,'Name':att_name},new_tag=new_tag,protocol=cand_protocol)
-        if mount is not None:
-            payload+=make_instance(schema,'Weld',weld_id,handle_id,{'Part0':handle_id,
-                'Part1':mount['instance_id'],'C0':asset_cf,'C1':socket_cf,
-                'Enabled':True,'Name':'AccessoryWeld'},new_tag=new_tag,protocol=cand_protocol)
+        payload+=make_instance(schema,'Weld',weld_id,handle_id,{'Part0':handle_id,
+            'Part1':mount['instance_id'],'C0':asset_cf,'C1':socket_cf,
+            'Enabled':True,'Name':'AccessoryWeld'},new_tag=new_tag,protocol=cand_protocol)
         for layer in layers:
             lp=layer['properties']
             names={'AutoSkin','BindOffset','CageMeshContent','CageOrigin','Enabled','ImportOrigin',
@@ -497,16 +578,16 @@ def _append_physical_accessories(schema,target_own,target_root_ref,target_root_i
             if hsr:mapped['HSRAssetId']=hsr
             mapped['Order']=int(asset.get('meta',{}).get('order',lp.get('Order',1)))
             payload+=make_instance(schema,'WrapLayer',next(extras),handle_id,mapped,new_tag=new_tag,protocol=cand_protocol)
-        for surface in surfaces:
-            mapped=surface_appearance_properties(schema,surface['properties'])
-            if mapped is not None:
-                payload+=make_instance(schema,'SurfaceAppearance',next(extras),handle_id,mapped,new_tag=new_tag,protocol=cand_protocol)
+        for mapped in surfaces:
+            payload+=make_instance(schema,'SurfaceAppearance',next(extras),handle_id,mapped,new_tag=new_tag,protocol=cand_protocol)
         added.append({'asset_id':asset['id'],'name':asset.get('name'),'attachment':att_name,
-                      'instance_ids':ids,'model_type':handle['class'],'layered':bool(layers)})
+                      'instance_ids':ids,'model_type':handle['class'],'layered':bool(layers),
+                      'mount_reference':mount['reference'],
+                      'mount_mode':'primary_part_relative' if match is None and replacement_mount is None else 'limb_socket'})
     return next_id,added
 
 
-def build(capture,avatar_override=None,write_output=True,defer_missing_models=False,clothing_mode=None,return_plan=False,body_preview_mode=None,allow_server_body_fallback=False,replace_server_appearance=None,live_body_mode=None):
+def build(capture,avatar_override=None,write_output=True,defer_missing_models=False,clothing_mode=None,return_plan=False,body_preview_mode=None,allow_server_body_fallback=False,replace_server_appearance=None,live_body_mode=None,live_socket_snapshot=None):
     if body_preview_mode not in (None,'rigid-r15','r6-character-mesh'):raise ValueError('Unknown body preview mode')
     if live_body_mode not in (None,'r15-0749'):raise ValueError('Unknown live body mode')
     if body_preview_mode and live_body_mode:raise ValueError('Cannot combine offline body preview and live body modes')
@@ -518,6 +599,12 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     report=json.loads((capture/'replication-report.json').read_text())
     if not report['own_character_reference']:raise ValueError('Own character was not identified')
     root_ref=report['own_character_reference']
+    native_sockets={}
+    if live_socket_snapshot is not None:
+        from live_accessory_mounts import merge_native_parts
+        own=merge_native_parts(own,root_ref,live_socket_snapshot)
+        native_sockets={name:dict(sockets) for name,sockets in live_socket_snapshot['part_sockets'].items()
+                        if name!='HumanoidRootPart'}
     from body_assets import classify_rig
     server_rig_info=classify_rig(own,root_ref)
     root=int(root_ref.split('0x')[1],16)
@@ -546,9 +633,9 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     humanoids={item['reference'] for item in own if item['class']=='Humanoid'}
     description=next((item for item in own if item['class']=='HumanoidDescription'
                       and item['parent'] in humanoids),None)
-    present={int(prop['value']) for item in own if item['class']=='AccessoryDescription'
-             for prop in item['properties'] if prop['name']=='AssetId'}
-    described=set(present)
+    present=_present_accessory_ids(own,root_ref)
+    described={int(prop['value']) for item in own if item['class']=='AccessoryDescription'
+               for prop in item['properties'] if prop['name']=='AssetId'}
     for item in own:
         if item['class'] not in ('HumanoidDescription','BodyPartDescription'):continue
         for prop in item['properties']:
@@ -731,10 +818,12 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
             except (ValueError,FileNotFoundError,KeyError,StopIteration) as error:
                 body_report['blocked_reason']=type(error).__name__+': '+str(error)
         body_report['prepared_asset_ids']=sorted({a['asset_id'] for a in added_body})
+    # Retain observed sockets omitted from the wire. Selected replacement body
+    # frames take precedence so hair and masks follow the selected head shape.
+    socket_attachments={name:{**native_sockets.get(name,{}),**socket_attachments.get(name,{})}
+                        for name in native_sockets.keys()|socket_attachments.keys()}
     # Decide which server accessories are removed vs kept before creating accessories.
-    removed_accessories,clear_unlinked_ids=_removed_accessories_for(own,root_ref,selected_ids,replace_server)
-    if clear_unlinked_ids:
-        present-=clear_unlinked_ids
+    removed_accessories,_=_removed_accessories_for(own,root_ref,selected_ids,replace_server)
     assets=[item for item in avatar['assets'] if item.get('assetType',{}).get('id') in ACCESSORY_TYPES
             and item['id'] not in present]
     missing_models=[item['id'] for item in assets if not (_data_root()/f'avatar-models/{item["id"]}.rbxm').exists()]
@@ -797,7 +886,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         emote_update_count=len(records)
     next_id,physical_added=_append_physical_accessories(
         state.schema,own,root_ref,root,avatar,assets,socket_attachments,identifiers,next_id,new_tag,cand_protocol,payload,
-        allow_missing_mount=slim_mode)
+        primary_mounts=_slim_primary_mounts(own,root_ref,companion_own,companion_ref) if slim_mode else None)
     if slim_mode and physical_added:
         phys_ids={x['asset_id'] for x in physical_added}
         added=[x for x in added if x['asset_id'] not in phys_ids]+physical_added
@@ -805,10 +894,8 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         added.extend(physical_added)
     if slim_mode and companion_ref and companion_own and not (missing_models and defer_missing_models):
         comp_root_int=int(companion_ref.split('0x')[1],16)
-        comp_present={int(prop['value']) for item in companion_own if item['class']=='AccessoryDescription'
-                      for prop in item['properties'] if prop['name']=='AssetId'}
-        comp_removed,comp_clear=_removed_accessories_for(companion_own,companion_ref,selected_ids,replace_server)
-        if comp_clear:comp_present-=comp_clear
+        comp_present=_present_accessory_ids(companion_own,companion_ref)
+        comp_removed,_=_removed_accessories_for(companion_own,companion_ref,selected_ids,replace_server)
         for acc in comp_removed:
             payload+=make_delete_instance(acc['instance_id'],delete_tag=delete_tag)
         next_id,_rc,_ac,_bc=_apply_clothing_and_colors(
@@ -820,8 +907,10 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         try:
             next_id,_comp_added=_append_physical_accessories(
                 state.schema,companion_own,companion_ref,comp_root_int,avatar,comp_acc,companion_socket_atts,identifiers,next_id,new_tag,cand_protocol,payload)
-        except ValueError:
-            pass
+        except ValueError as error:
+            # Returning a plan here used to arm an outfit after only a prefix
+            # of its companion accessories had been built.
+            raise ValueError('Companion character accessories incomplete: '+str(error)) from error
     payload.append(0)
     batches=batch_records(payload.records,envelope=envelope_tag)
     session=json.loads((capture/'quic-session.json').read_text())
@@ -854,6 +943,9 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
           'character_reference':report['own_character_reference'],'source_capture':str(capture.resolve())}
     plan['avatar_source']=avatar_source
     plan['server_rig_classification']=server_rig_info
+    if live_socket_snapshot is not None:
+        plan['native_socket_bootstrap']={'character_reference':root_ref,'memory_written':False,
+                                       'part_count':len(live_socket_snapshot['parts'])}
     plan['added_body_parts']=added_body
     plan['replaced_body_parts']=replaced_body
     plan['body_preview']=body_report

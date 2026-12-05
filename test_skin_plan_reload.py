@@ -8,6 +8,29 @@ import game_skin_relay as relay
 
 
 class PlanReloadTests(unittest.TestCase):
+    def test_new_appearance_keeps_live_connection_counter_and_crypto(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);capture=root/'diagnostics/game-udp/session';capture.mkdir(parents=True)
+            keyfile=capture/'quic-session.keys'
+            keyfile.write_text('SERVER_TRAFFIC_SECRET_0 '+'aa'*32+' '+'11'*48+'\n')
+            planpath=root/'diagnostics/game-skin-plan.json'
+            plan={'enabled':True,'client_random':'aa'*32,'keys_file':str(keyfile),
+                  'payload_hex':'ea00','added_accessories':[],'peer':['127.0.0.1',1234],
+                  'expected_packet_numbers':{'False':100}}
+            planpath.write_text(json.dumps(plan))
+            with patch.object(relay,'ROOT',root):
+                instance=relay.GameSkinRelay();self.assertTrue(instance.load())
+                pair=instance.contexts[False];instance.expected[False]=80000;instance.synced=True
+                plan['payload_hex']='ea0100';planpath.write_text(json.dumps(plan));instance.mtime=None
+                self.assertTrue(instance.load())
+                self.assertIs(instance.contexts[False],pair)
+                self.assertEqual(instance.expected[False],80000)
+                self.assertTrue(instance.synced)
+                plan['peer']=['127.0.0.2',1234]
+                planpath.write_text(json.dumps(plan));instance.mtime=None;instance.load()
+                self.assertIsNot(instance.contexts[False],pair)
+                self.assertEqual(instance.expected[False],100)
+
     def test_send_timing_is_distinct_from_visible_frame_measurement(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'diagnostics').mkdir()

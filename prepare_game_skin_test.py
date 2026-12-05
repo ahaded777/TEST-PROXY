@@ -101,7 +101,18 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             if live_body_mode:build_options['live_body_mode']=live_body_mode
             if clothing_mode:build_options['clothing_mode']=clothing_mode
             if allow_server_body_fallback:build_options['allow_server_body_fallback']=True
-            result=timed('outfit_build_seconds',lambda:build(capture,**build_options))
+            def build_current_outfit():
+                try:
+                    return build(capture,**build_options)
+                except ValueError as error:
+                    if 'Character attachment missing:' not in str(error):
+                        raise
+                    # The repair monitor needs an enabled plan. Bootstrap here
+                    # when omitted R6 limbs/sockets prevent that first plan.
+                    from live_accessory_mounts import capture_socket_snapshot
+                    sockets=capture_socket_snapshot(pid,capture,_data_root())
+                    return build(capture,**build_options,live_socket_snapshot=sockets)
+            result=timed('outfit_build_seconds',build_current_outfit)
             plan=result.pop('prepared_plan')
             mark('appearance_plan_built')
             unsupported=result.get('unsupported_selected_assets',[])

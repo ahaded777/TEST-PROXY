@@ -1,6 +1,7 @@
 param([ValidateRange(0,2000000000)][int]$Balance, [switch]$SimulatePurchases, [switch]$SimulateInventory, [switch]$CaptureGameUdp, [switch]$CaptureAvatarAssets, [switch]$LocalGameSkins, [switch]$AllowServerBodyFallback, [ValidateSet('isolated-new-instances','none')][string]$ClothingMode = 'isolated-new-instances', [ValidateSet('r15-0749','none')][string]$BodyMode = 'r15-0749', [switch]$ObserveAvatar, [switch]$RelayOnly, [string]$PlayerPath, [string]$PythonPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'resolve_roblox_player.ps1')
+. (Join-Path $PSScriptRoot 'relay_startup_health.ps1')
 if ($ObserveAvatar -and ($LocalGameSkins -or $SimulateInventory -or $SimulatePurchases)) {
     throw 'ObserveAvatar preserves original traffic and cannot be combined with simulation or game skin editing.'
 }
@@ -66,8 +67,38 @@ if ($RelayOnly) {
             Stop-Process -Id $player.Id -PassThru | Wait-Process
         }
     }
+    if ($LocalGameSkins) {
+        Push-Location -LiteralPath $PSScriptRoot
+        try {
+            & $pythonExe -c @'
+from atomic_game_plan import publish
+from xmodz_paths import diagnostics_root
+root = diagnostics_root()
+publish(root / 'game-skin-plan.json', {'enabled': False, 'reason': 'waiting_for_new_player_session'})
+publish(root / 'game-skin-status.json', {'phase': 'waiting_for_new_player_session', 'sent': False, 'appearance_verified': False})
+publish(root / 'live-accessory-status.json', {'phase': 'waiting_for_new_player_session', 'memory_written': False, 'full_outfit_visually_verified': False})
+'@
+            if ($LASTEXITCODE -ne 0) { throw 'Could not clear the previous game session plan before restart.' }
+        } finally { Pop-Location }
+    }
     $relay = Start-Process -FilePath $pythonExe -ArgumentList $relayArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $PSScriptRoot 'session-relay.stdout.log') -RedirectStandardError (Join-Path $PSScriptRoot 'session-relay.stderr.log') -PassThru
     $relay.Id | Set-Content -LiteralPath $pidFile
+    try {
+        Assert-XmodzRelayStarted -RelayProcessId $relay.Id -StandardOutput (Join-Path $PSScriptRoot 'session-relay.stdout.log') -StandardError (Join-Path $PSScriptRoot 'session-relay.stderr.log')
+    } catch {
+        # This branch owns the newly started relay. Stop its Python worker too;
+        # a surviving wrapper alone previously made a failed launch look ready.
+        $owned = @($relay.Id)
+        $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        do {
+            $children = @($processes | Where-Object { $_.ParentProcessId -in $owned -and $_.ProcessId -notin $owned })
+            $owned += @($children | ForEach-Object { $_.ProcessId })
+        } while ($children.Count -gt 0)
+        [array]::Reverse($owned)
+        foreach ($processId in $owned) { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+        throw
+    }
     Write-Output "Relay started (PID $($relay.Id))."
     exit 0
 }
@@ -103,6 +134,7 @@ Start-Sleep -Seconds 1
 $relayId = [int](Get-Content -LiteralPath $pidFile)
 $relayProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$relayId"
 if (-not $relayProcess) { throw 'The elevated relay did not stay running. Check session-relay.stderr.log.' }
+Assert-XmodzRelayStarted -RelayProcessId $relayId -StandardOutput (Join-Path $PSScriptRoot 'session-relay.stdout.log') -StandardError (Join-Path $PSScriptRoot 'session-relay.stderr.log')
 
 & (Join-Path $PSScriptRoot 'launch_keylog_test.ps1') -PlayerPath $PlayerPath
 # The optional creator integration is independent of experimental packet skins.

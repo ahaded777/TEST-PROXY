@@ -114,6 +114,7 @@ class GameSkinRelay:
         self.path=_data_root()/'game-skin-plan.json'
         self.mtime=None;self.plan=None;self.contexts={};self.expected={};self.sent=False;self.synced=False;self.identity=None
         self.payloads=[];self.batch_index=0
+        self.transport_identity=None
 
     def status(self,phase,**extra):
         now=time.monotonic()
@@ -121,6 +122,8 @@ class GameSkinRelay:
         (_data_root()/'game-skin-status.json').write_text(json.dumps({
             'phase':phase,'experimental':True,'receive_only':True,'sent':self.sent,
             'appearance_verified':False,
+            'client_random_fingerprint':hashlib.sha256(bytes.fromhex(self.plan['client_random'])).hexdigest()
+                if self.plan and self.plan.get('client_random') else None,
             'observed_monotonic':now,
             'seconds_since_plan_armed':round(max(0,now-armed),6) if isinstance(armed,(int,float)) else None,
             'first_visible_frame_measured':False,**extra},indent=2))
@@ -160,14 +163,21 @@ class GameSkinRelay:
         if not isinstance(raw_payloads,list) or not raw_payloads:
             raise ValueError('Appearance plan has no payloads')
         payloads=[bytes.fromhex(value) for value in raw_payloads]
-        identity=plan['client_random']+hashlib.sha256(b''.join(payloads)).hexdigest()
+        identity=(plan['client_random'],hashlib.sha256(b''.join(payloads)).hexdigest(),
+                  tuple(plan.get('peer',())),str(plan['keys_file']),
+                  plan.get('cipher_suite','AES_256_GCM_SHA384'),int(plan.get('server_cid_length',20)))
         if identity==self.identity:
             self.mtime=mtime;self.plan=plan;return True
         keyfile=Path(plan['keys_file']).resolve()
         if not keyfile.is_relative_to((_data_root()/'game-udp').resolve()):raise ValueError('Session key path outside diagnostic captures')
+        keytext=keyfile.read_text()
+        transport_identity=(plan['client_random'],str(keyfile),hashlib.sha256(keytext.encode()).hexdigest(),
+                            tuple(plan.get('peer',())),plan.get('cipher_suite','AES_256_GCM_SHA384'),
+                            int(plan.get('server_cid_length',20)))
+        continuing=transport_identity==self.transport_identity and False in self.contexts
         contexts={}
         suite=CipherSuite[plan.get('cipher_suite','AES_256_GCM_SHA384')]
-        for line in keyfile.read_text().splitlines():
+        for line in keytext.splitlines():
             label,random,secret=line.split()
             if random!=plan['client_random']:continue
             if label not in ('CLIENT_TRAFFIC_SECRET_0','SERVER_TRAFFIC_SECRET_0'):continue
@@ -177,8 +187,11 @@ class GameSkinRelay:
             for context in (pair.recv,pair.send):context.setup(cipher_suite=suite,secret=bytes.fromhex(secret),version=1)
             contexts[client]=pair
         if False not in contexts:raise ValueError('Verified server traffic secret is required')
-        self.contexts=contexts;self.expected={key=='True':value for key,value in plan['expected_packet_numbers'].items()}
-        self.identity=identity;self.plan=plan;self.sent=False;self.synced=False;self.mtime=mtime
+        if not continuing:
+            self.contexts=contexts;self.expected={key=='True':value for key,value in plan['expected_packet_numbers'].items()}
+            self.synced=False
+        self.transport_identity=transport_identity
+        self.identity=identity;self.plan=plan;self.sent=False;self.mtime=mtime
         self.payloads=payloads;self.batch_index=0
         self.status('armed',accessory_count=len(plan.get('added_accessories',[])),
                     clothing_count=len(plan.get('added_clothing',[])),
@@ -188,7 +201,7 @@ class GameSkinRelay:
     def process(self,flow,message):
         original=message.content
         try:
-            if not self.load() or self.sent or message.from_client:return original
+            if not self.load() or message.from_client:return original
             if tuple(flow.server_conn.address)!=tuple(self.plan['peer']):return original
             if len(original)<4:return original
             offset=original[3] if original[:3]==b'\x01\0\0' else 0
@@ -203,10 +216,10 @@ class GameSkinRelay:
             plain_header,truncated=pair.recv.hp.remove(packet,1+cid_length)
             window=1<<(8*((plain_header[0]&3)+1))
             offsets=[0]
-            limit=4 if self.synced else 64
+            limit=4 if self.synced else 1024
             for step in range(1,limit):
                 offsets.append(step*window)
-                if step<=4:offsets.append(-step*window)
+                if step<=4 or not self.synced:offsets.append(-step*window)
             for delta in offsets:
                 try:
                     header,payload,pn=pair.decrypt_packet(packet,1+cid_length,max(0,expected+delta))
@@ -214,7 +227,10 @@ class GameSkinRelay:
                 except Exception:continue
             if payload is None:return original
             self.synced=True
-            self.expected[False]=pn+1
+            self.expected[False]=max(self.expected.get(False,0),pn+1)
+            # Keep following the authenticated counter after the last batch.
+            # A respawn repair must retain this connection's live epoch.
+            if self.sent:return original
             addition=self.payloads[self.batch_index]
             updated=append_accessories(payload,addition,int(self.plan.get('datagram_flow_id',5)),
                                        1452-len(original))
