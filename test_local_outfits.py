@@ -21,6 +21,37 @@ class LocalOutfitTests(unittest.TestCase):
         self.session=SimpleNamespace(inventory=self.inv,edit=True,simulate_purchases=True,
             capture_purchases=False,capture_avatar_assets=False,host='avatar.roblox.com',output=self.path,balance=100)
 
+    def test_new_armor_preset_is_visible_to_an_existing_relay_and_restores_full_model(self):
+        armor={'id':6501,'assetType':{'id':65},'meta':{'order':1,'puffiness':'1.0000'}}
+        self.inv.data['localAvatars']['42']['assets'].append(armor);self.inv.save()
+        editor=LocalInventory(self.inv.path)
+        identifier=local_outfits.handle(editor,'POST','/v4/outfits/create',{'name':'Armor R15'})['id']
+        self.assertNotIn(str(identifier),self.inv.data.get('localOutfits',{}).get('42',{}))
+        self.assertTrue(local_outfits.intercepted(self.inv,'avatar.roblox.com','GET',f'/v4/outfits/{identifier}/details'))
+        listed=self.inv.merge('avatar.roblox.com',
+            '/v1/avatar-inventory?itemCategories[0].itemType=outfit&itemCategories[0].itemSubType=3',{'avatarInventoryItems':[]})
+        row=next(r for r in listed['avatarInventoryItems'] if r['itemId']==identifier)
+        shown=next(a for a in row['outfitDetail']['assets'] if a['id']==armor['id'])
+        self.assertEqual(shown['assetType'],armor['assetType']);self.assertEqual(shown['meta'],armor['meta'])
+        self.inv.data['localAvatars']['42'].update(playerAvatarType='R6',assets=[]);self.inv.save()
+        local_outfits.handle(self.inv,'POST',f'/v1/outfits/{identifier}/wear',{})
+        restored=self.inv.data['localAvatars']['42']
+        self.assertEqual(restored['playerAvatarType'],'R15');self.assertIn(armor,restored['assets'])
+        self.inv.data['activeUserId']=99;self.inv.save()
+        self.assertTrue(local_outfits.intercepted(self.inv,'avatar.roblox.com','POST',f'/v1/outfits/{identifier}/wear'))
+        with self.assertRaises(ValueError):local_outfits.handle(self.inv,'POST',f'/v1/outfits/{identifier}/wear',{})
+
+    def test_refresh_cannot_project_another_accounts_outfits_into_an_old_owner_request(self):
+        self.inv.save();other=LocalInventory(self.inv.path)
+        other.data['activeUserId']=99
+        other.data['localAvatars']['99']={'assets':[],'playerAvatarType':'R15'}
+        local_outfits.handle(other,'POST','/v4/outfits/create',{'name':'Other account'})
+        original={'data':[]}
+        self.assertEqual(local_outfits.merge(self.inv,'avatar.roblox.com','/v1/users/42/outfits',original),original)
+        inventory={'avatarInventoryItems':[]}
+        self.assertEqual(local_outfits.merge(self.inv,'avatar.roblox.com',
+            '/v1/avatar-inventory?userId=42&itemCategories[0].itemType=outfit',inventory),inventory)
+
     def test_snapshot_survives_changes_reload_and_is_account_scoped(self):
         created=local_outfits.handle(self.inv,'POST','/v4/outfits/create',{'name':'My outfit'})
         identifier=created['id']

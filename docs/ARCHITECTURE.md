@@ -93,6 +93,8 @@ Lobby rig switches keep R15-only items and their metadata in account-scoped `loc
 
 The native editor's PATCH response is an acknowledgement, not an avatar definition. Restoring the saved R15 model does not itself make an already mounted native editor reload that model. In the captured lobby round trip, the armor was restored in local state and fresh avatar reads, but remained absent from the existing preview; a fresh Player launch displayed the armor again. Immediate preview restoration remains unverified by the storage fix. Sanitized request replay evidence is in `diagnostics/lobby-rig-switch/`.
 
+Own-account local avatar reads now bypass upstream conditional validators and use `Cache-Control: no-store` on HTTP/2 as well as HTTP/1. A live follow-up still showed no avatar read after the R15 PATCH, so this cache correction does not fix the native rig button's preview by itself. A local `FFlagAXEnableAvatarDataRefreshV4` trial was explicitly rejected by Player and its configuration was restored. Saved outfit listings and synthetic-ID interception now refresh their shared local state, allowing a complete R15 preset saved from another workspace process to be listed and worn without forwarding its synthetic ID to Roblox. Native wear verification is recorded separately from the rig-button failure.
+
 `local_headshots.py` contains a small CPU renderer for supported neutral heads and selected head accessories. A selection fingerprint identifies cached PNG output. State saves wake its worker; generated image responses avoid HTTP cache reuse where possible. An already loaded native image widget may still retain its old image without making another request. The renderer cannot force that widget to redraw.
 
 ## Game traffic is separate from the HTTP avatar API

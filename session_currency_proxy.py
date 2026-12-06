@@ -36,6 +36,23 @@ import game_join_metadata
 PLAYER_PROCESS = "RobloxPlayer" if sys.platform == "darwin" else "RobloxPlayerBeta"
 
 
+def local_avatar_read(session,target,method='GET'):
+    inventory=getattr(session,'inventory',None)
+    if not session.edit or not inventory or method!='GET' or session.host!='avatar.roblox.com':return False
+    if not (inventory.avatar_route(session.host,target) or '/avatar-fetch' in target.split('?')[0]):return False
+    return str(inventory.avatar_user(target)) in inventory.data.get('localAvatars',{})
+
+
+def avatar_request_headers(session,target,method,headers):
+    """Local selections have no corresponding upstream validator or cache epoch."""
+    if not local_avatar_read(session,target,method):return headers
+    def name(key):return key.decode('ascii').lower() if isinstance(key,bytes) else key.lower()
+    result=[(k,v) for k,v in headers if name(k) not in ('if-none-match','if-modified-since','cache-control')]
+    result.append((b'cache-control',b'no-cache') if headers and isinstance(headers[0][0],bytes)
+                  else ('cache-control','no-cache'))
+    return result
+
+
 def local_avatar_result(inventory, target, fields, baseline, expected_user=None):
     """Reject unsupported local updates without corrupting state or closing TLS."""
     snapshot=copy.deepcopy(inventory.data)
@@ -444,6 +461,9 @@ class HTTP1:
                     out.extend(destination.send(h11.EndOfMessage()))
                     print(f"[MOCK BLOCKED] {method} {self.path}; original mutation NOT forwarded", flush=True)
                     continue
+                fresh_headers=avatar_request_headers(self.session,self.target,method,event.headers)
+                if fresh_headers is not event.headers:
+                    event=h11.Request(method=event.method,target=event.target,headers=fresh_headers,http_version=event.http_version)
             elif isinstance(event, h11.Response):
                 self.response = event
                 self.hold = self.mock or robux_display.interested(self.session.host, self.target, self.method)
@@ -709,6 +729,7 @@ class HTTP2:
                                     ("accept", "application/json"),
                                 ]
                                 print(f"[MOCK BLOCKED] {method} {path.split('?')[0]}; original purchase NOT forwarded", flush=True)
+                            else:headers=avatar_request_headers(self.session,path,method,headers)
                             # Every client header block gets re-encoded, preserving HPACK
                             # consistency after changing one block on a shared connection.
                             out.extend(frame(1, 4 | (1 if mock else entry[1]), stream, self.client_encoder.encode(headers)))
@@ -875,6 +896,7 @@ class HTTP2:
         inventory=getattr(self.session,'inventory',None)
         request=dict(self.headers[True].get(stream,[]))
         if (robux_display.balance_route(self.session.host, request.get(':path',''), request.get(':method','GET')) or
+                local_avatar_read(self.session,request.get(':path',''),request.get(':method','GET')) or
                 inventory and (inventory.inventory_route(self.session.host,request.get(':path','')) or
                 self.session.host=='thumbnails.roblox.com') or
                 getattr(self.session,'page_preview',False) and cosmetic_preview.matches(

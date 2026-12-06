@@ -22,6 +22,36 @@ class AvatarStabilityTests(unittest.TestCase):
             simulate_purchases=False,capture_purchases=False,capture_avatar_assets=False,
             output=self.root,balance=0,modified=0)
 
+    def test_local_avatar_http_reads_do_not_reuse_upstream_cache_validators(self):
+        for path,local in (('/v4/avatar',True),('/v2/avatar/avatar-fetch/?userId=42',True),
+                           ('/v4/avatar/users/99',False),('/ordinary-read',False)):
+            with self.subTest(path=path):
+                h1=HTTP1(self.session)
+                wire=h1.feed(('GET '+path+' HTTP/1.1\r\nHost: avatar.roblox.com\r\nIf-None-Match: old-avatar\r\nIf-Modified-Since: yesterday\r\n\r\n').encode(),True)
+                self.assertEqual(b'if-none-match:' in wire.lower(),not local)
+                self.assertEqual(b'if-modified-since:' in wire.lower(),not local)
+                h2=HTTP2(self.session);enc=Encoder();upstream=Decoder()
+                result=h2.feed(HTTP2.PREFACE+frame(1,5,1,enc.encode([
+                    (':method','GET'),(':scheme','https'),(':authority','avatar.roblox.com'),(':path',path),
+                    ('if-none-match','old-avatar'),('if-modified-since','yesterday')])),True)
+                headers=dict(upstream.decode(frames(result[len(HTTP2.PREFACE):])[0][3]))
+                self.assertEqual('if-none-match' in headers,not local)
+                self.assertEqual('if-modified-since' in headers,not local)
+                if local:self.assertEqual(headers['cache-control'],'no-cache')
+
+    def test_http2_projected_avatar_cannot_be_cached_across_rig_switches(self):
+        http=HTTP2(self.session);enc=Encoder();server=Encoder();dec=Decoder()
+        for stream,path,local in ((1,'/v4/avatar',True),(3,'/v4/avatar/users/99',False),(5,'/ordinary-read',False)):
+            http.feed((HTTP2.PREFACE if stream==1 else b'')+frame(1,5,stream,enc.encode([
+                (':method','GET'),(':scheme','https'),(':authority','avatar.roblox.com'),(':path',path)])),True)
+            body=b'{"avatarModel":{}}'
+            result=http.feed(frame(1,4,stream,server.encode([(':status','200'),('content-length',str(len(body))),
+                ('cache-control','public, max-age=300'),('etag','server-avatar'),('last-modified','yesterday')]))+
+                frame(0,1,stream,body),False)
+            headers=dict(dec.decode(frames(result)[0][3]))
+            self.assertEqual(headers['cache-control'],'no-store' if local else 'public, max-age=300')
+            if local:self.assertNotIn('last-modified',headers)
+
     def test_bad_updates_preserve_memory_and_disk(self):
         before=copy.deepcopy(self.inv.data);disk=self.inv.path.read_bytes()
         for fields in (None,[],{'unknown':1},{'assets':None},{'assets':[None]},

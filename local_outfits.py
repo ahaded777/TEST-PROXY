@@ -17,12 +17,16 @@ def route(host,target):
 
 
 def entries(inventory):
+    with inventory._lock:
+        inventory._sync_state()
     uid=inventory.data.get('activeUserId')
     return inventory.data.get('localOutfits',{}).get(str(uid),{}) if uid else {}
 
 
 def intercepted(inventory,host,method,target):
     if not route(host,target):return False
+    with inventory._lock:
+        inventory._sync_state()
     path=urlsplit(target).path.rstrip('/')
     if method=='POST' and path.endswith('/outfits/create'):return True
     match=re.search(r'/outfits/(\d+)(?:/|$)',path)
@@ -130,8 +134,11 @@ def merge(inventory,host,target,value):
                 index=key.split(']')[0]+']'
                 categories.append((values[0].lower(),query.get(index+'.itemSubType',['0'])[0]))
         if categories and not any(kind=='outfit' and sub in ('0','3','Avatar','avatar') for kind,sub in categories):return value
+        current=entries(inventory)
+        requested_user=query.get('userId',query.get('userid',[]))
+        if requested_user and requested_user!=[str(inventory.data.get('activeUserId'))]:return value
         rows=[]
-        for row in reversed(list(entries(inventory).values())):
+        for row in reversed(list(current.values())):
             if row.get('outfitType','Avatar')!='Avatar':continue
             snapshot=details(row,3)
             rows.append({'itemId':row['id'],'itemCategory':{'itemType':2,'itemSubType':3},
@@ -151,13 +158,14 @@ def merge(inventory,host,target,value):
     if not path.endswith('/outfits'):return value
     query=parse_qs(urlsplit(target).query)
     if query.get('cursor',[''])[0] or query.get('paginationToken',[''])[0] or query.get('pageToken',[''])[0]:return value
+    current=entries(inventory)
     owner=re.search(r'/users/(\d+)/outfits',path)
     if owner and int(owner[1])!=inventory.data.get('activeUserId'):return value
     key=next((key for key in ('data','outfits') if isinstance(value.get(key),list)),None)
     if key is None:return value
     kinds=query.get('outfitType',query.get('outfitTypes',[]))
     if query.get('isEditable')==['false']:return value
-    rows=[details(row,3) for row in reversed(list(entries(inventory).values()))
+    rows=[details(row,3) for row in reversed(list(current.values()))
           if not kinds or row.get('outfitType','Avatar') in kinds]
     if not rows:return value
     known={str(row.get('id',row.get('outfitId'))) for row in value[key] if isinstance(row,dict)}
