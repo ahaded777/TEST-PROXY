@@ -21,3 +21,9 @@ The panel's **Unverified welds** count means a normal instance joint was not vis
 The game itself does not need WinDivert. Testing the existing receive-side proxy still requires its redirector to be available; this lab does not bypass Windows security blocking that driver.
 
 Sources: [Roblox SLIM documentation](https://create.roblox.com/docs/workspace/streaming/slim), [Workspace settings](https://create.roblox.com/docs/reference/engine/classes/Workspace), [ModelLevelOfDetail](https://create.roblox.com/docs/reference/engine/enums/ModelLevelOfDetail).
+
+## R6 comparison
+
+`prepare_slim_outfit_tests.py --local-copy --rig R6 --output diagnostics/r6-avatar-lab/OutfitMotionTests.rbxmx` creates an isolated R6 comparison harness. Its initializer uses a supported R6 StarterCharacter and checks the runtime rig explicitly. It never changes the published SLIM place or the account's saved avatar. R6 motion results do not verify cloud SLIM or proxy delivery.
+
+The report separates `motionPassed` from resource preload completion. A preloader timeout can leave the overall result inconclusive even when all accessory sockets remain aligned during movement and respawn. Full phase results are returned through StudioTestService so they remain available when individual Output log lines are truncated.

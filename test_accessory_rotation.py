@@ -2,9 +2,27 @@ import unittest
 import math
 import numpy as np
 from build_game_skin_plan import cframe,BuildReader,_read_physics_matrix
+from decode_game_instances import _read_build_value
+from body_0749 import _parse_cframe
+import struct
 
 
 class AccessoryRotationTests(unittest.TestCase):
+    def test_received_negative_rotation_does_not_become_a_sheared_body_frame(self):
+        # Independent captured-format signed X quaternion, positive omitted W.
+        raw=struct.pack('<3f',1,2,3)+b'\0'+bytes.fromhex('6893c0000000')
+        reader=BuildReader(raw)
+        value=_read_build_value(reader,27,None,0,None,protocol='ea')
+        frame=_parse_cframe({'CFrame':{'value':value}})
+        matrix=np.array(frame['rotation']).reshape(3,3)
+        angle=-math.pi/6
+        expected=np.array([[1,0,0],[0,math.cos(angle),-math.sin(angle)],
+                           [0,math.sin(angle),math.cos(angle)]])
+        self.assertLess(np.max(abs(matrix-expected)),2e-4)
+        self.assertEqual(reader.pos,len(raw))
+        self.assertEqual(frame['position'],[1,2,3])
+        self.assertEqual(len(cframe(frame)),19)
+
     def test_cowboy_hat_tilt_round_trips_in_network_encoding(self):
         rotation=[-1,0,0,0,0.976296067237854,0.2164396196603775,0,0.2164396196603775,-0.976296067237854]
         encoded=cframe({'position':[0.01,0.09,0.13],'rotation':rotation})

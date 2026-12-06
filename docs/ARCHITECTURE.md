@@ -89,6 +89,10 @@ A local equip request is validated and enriched with known metadata before persi
 
 Profile avatar-fetch responses can replay selected IDs, metadata, scales, colors, rig type, and supported animation mappings. Whether Roblox then renders those inputs correctly remains a separate native test.
 
+Lobby rig switches keep R15-only items and their metadata in account-scoped `localR15SwitchBackups` while the active R6 model contains the editor's filtered selection. The snapshot is taken before filtering, so separate head/clothing updates cannot consume it prematurely. Returning to R15 restores absent compatible slots and the previous R15-only shape values unless the return request changes those values. Explicit R15 unequips and wearing another saved outfit clear stale switch state.
+
+The native editor's PATCH response is an acknowledgement, not an avatar definition. Restoring the saved R15 model does not itself make an already mounted native editor reload that model. In the captured lobby round trip, the armor was restored in local state and fresh avatar reads, but remained absent from the existing preview; a fresh Player launch displayed the armor again. Immediate preview restoration remains unverified by the storage fix. Sanitized request replay evidence is in `diagnostics/lobby-rig-switch/`.
+
 `local_headshots.py` contains a small CPU renderer for supported neutral heads and selected head accessories. A selection fingerprint identifies cached PNG output. State saves wake its worker; generated image responses avoid HTTP cache reuse where possible. An already loaded native image widget may still retain its old image without making another request. The renderer cannot force that widget to redraw.
 
 ## Game traffic is separate from the HTTP avatar API

@@ -351,7 +351,8 @@ def _apply_clothing_and_colors(schema,target_own,target_root_ref,target_root_int
                 identifiers.add(next_id)
             next_id+=1
             for record in records:payload+=record
-            added_clothing.append({'asset_id':asset['id'],'asset_type':asset['assetType']['id']})
+            added_clothing.append({'asset_id':asset['id'],'asset_type':asset['assetType']['id'],
+                                   'instance_id':next_id-1,'class':cls})
     if replace_server:
         colors=rgb_colors(avatar)
         if colors:
@@ -600,8 +601,18 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     if not report['own_character_reference']:raise ValueError('Own character was not identified')
     root_ref=report['own_character_reference']
     native_sockets={}
+    native_new_generation=False
     if live_socket_snapshot is not None:
-        from live_accessory_mounts import merge_native_parts
+        from live_accessory_mounts import merge_native_parts,current_character_rows,reference
+        current_ref=reference(live_socket_snapshot['character_id'])
+        if current_ref!=root_ref:
+            if (not live_socket_snapshot.get('scope_verified') or
+                live_socket_snapshot.get('capture_character_reference')!=root_ref or
+                live_socket_snapshot.get('source_capture')!=str(capture.resolve())):
+                raise ValueError('Unverified current character generation')
+            own=current_character_rows(live_socket_snapshot)
+            root_ref=current_ref;report={**report,'own_character_reference':root_ref}
+            native_new_generation=True
         own=merge_native_parts(own,root_ref,live_socket_snapshot)
         native_sockets={name:dict(sockets) for name,sockets in live_socket_snapshot['part_sockets'].items()
                         if name!='HumanoidRootPart'}
@@ -614,9 +625,24 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     new_tag=0xe1 if protocol=='ea_lz4' else 0xc2
     prop_tag=0xe7 if protocol=='ea_lz4' else 0x0d
     delete_tag=0x64
-    all_instances=json.loads((capture/'instances-candidates.json').read_text())
+    if live_socket_snapshot is not None and server_rig_info['rig_type'] in ('R6','R15'):
+        from live_accessory_mounts import compact_capture_rows
+        all_instances=compact_capture_rows(capture,report)
+    else:all_instances=json.loads((capture/'instances-candidates.json').read_text())
     identifiers={item['instance_id'] for item in all_instances}
+    prior_session_plan={}
+    if live_socket_snapshot is not None:
+        identifiers.update(live_socket_snapshot.get('observed_ids',()))
+        try:
+            old=json.loads((_data_root()/'game-skin-plan.json').read_text())
+            if (Path(old.get('source_capture','')).resolve()==capture.resolve() and
+                not str(old.get('execution_scope','')).startswith('offline')):
+                prior_session_plan=old
+                identifiers.update((old.get('runtime_details') or {}).get('instance_ids',()))
+                identifiers.update(identifier for a in old.get('added_accessories',[]) for identifier in a['instance_ids'])
+        except (OSError,ValueError):pass
     next_id=max(identifiers)+1000000
+    if next_id>=0x70000000:raise ValueError('Receive-side instance ID allocation exhausted')
     saved=json.loads((_data_root()/'local-inventory.json').read_text())
     if avatar_override is not None:
         avatar=avatar_override;avatar_source='explicit_override'
@@ -657,6 +683,7 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
                   for item in avatar['assets'] if allow_server_body_fallback and not body_preview_mode and not live_body_mode
                   and item['id'] not in described and item.get('assetType',{}).get('id') in BODY_TYPES]
     body_records=[];body_rollback=[];added_body=[];body_report=None;replaced_body=[];socket_attachments={};missing_body_models=[];live_body_rig_adapted=None
+    native_details=None;native_runtime_details=None;native_details_reused=False
     slim_mode=False;slim_accessories=[];companion_ref=None;companion_own=None;companion_rig=None;companion_body_records=[];companion_socket_atts={}
     if live_body_mode=='r15-0749':
         from body_assets import asset_type, describe as describe_body_asset
@@ -665,7 +692,30 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         pending=[a for a in body_assets if a['id'] not in described]
         missing_body_models=[a['id'] for a in pending if not (_data_root()/f'avatar-models/{a["id"]}.rbxm').exists()]
         target_rig=server_rig_info['rig_type']
-        if target_rig=='SlimShell':
+        if live_socket_snapshot is not None and target_rig in ('R6','R15') and not (missing_body_models and defer_missing_models):
+            from live_accessory_mounts import compile_details,detail_records
+            native_details=compile_details(avatar,_data_root()/'avatar-models',live_socket_snapshot)
+            previous_runtime=prior_session_plan if prior_session_plan.get('character_reference')==root_ref else {}
+            # Reuse the respawn renderer from the first plan, so there is one
+            # body model, aligned to actual limbs, with no animation-joint edits.
+            body_records,native_runtime_details,next_id=detail_records(
+                previous_runtime,live_socket_snapshot,avatar,state.schema,native_details,next_id,include_native_clothing=False)
+            native_details_reused=not body_records and bool(native_runtime_details.get('instance_ids'))
+            replaced_body=list(native_runtime_details['items'])
+            if not native_details_reused and any(x.get('part_name')=='Head' for x in replaced_body):
+                head_refs={row['reference'] for row in own if row.get('parent')==root_ref and row['class'] in ('Part','MeshPart') and (row.get('name') or '').strip("'\"")=='Head'}
+                for row in own:
+                    if row.get('class')=='Decal' and row.get('parent') in head_refs:
+                        body_records.append(make_delete_instance(row['instance_id'],delete_tag=delete_tag))
+            socket_attachments=native_details['sockets']
+            failures={a['asset_id']:a['reason'] for a in native_details['unsupported']}
+            handled={a['id'] for a in body_assets}-failures.keys()
+            unsupported=[a for a in unsupported if a['asset_id'] not in handled]
+            for item in unsupported:
+                if item['asset_id'] in failures:item['reason']=failures[item['asset_id']]
+            if avatar.get('playerAvatarType',target_rig)!=target_rig:
+                live_body_rig_adapted={'from':avatar['playerAvatarType'],'to':target_rig}
+        elif target_rig=='SlimShell':
             try:
                 if protocol!='ea_lz4':raise ValueError(f'0.749 live Slim replacement requires ea_lz4 replication, got {protocol}')
                 body_records,replaced_body,slim_accessories,next_id=construct_0749_slim_description(
@@ -824,8 +874,31 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
                         for name in native_sockets.keys()|socket_attachments.keys()}
     # Decide which server accessories are removed vs kept before creating accessories.
     removed_accessories,_=_removed_accessories_for(own,root_ref,selected_ids,replace_server)
+    if native_new_generation and replace_server:
+        removed_accessories=[r for r in own if r['class']=='Accessory' and r.get('parent')==root_ref]
     assets=[item for item in avatar['assets'] if item.get('assetType',{}).get('id') in ACCESSORY_TYPES
             and item['id'] not in present]
+    if server_rig_info['rig_type']=='R6' and not slim_mode:
+        def _is_r6_layered_accessory(item):
+            kind=(item.get('assetType') or {}).get('id')
+            if kind in range(64,73):return True
+            model_path=_data_root()/f'avatar-models/{item["id"]}.rbxm'
+            if model_path.is_file():
+                try:
+                    rows=read_model(model_path)
+                    handles={r['id'] for r in rows if r['class'] in ('Part','MeshPart') and r['properties'].get('Name')=='Handle'}
+                    return any(r['class']=='WrapLayer' and r.get('parent') in handles for r in rows)
+                except ValueError:return False
+            return False
+        kept_r6_assets=[]
+        for item in assets:
+            if _is_r6_layered_accessory(item):
+                omitted_body.append({'asset_id':item['id'],'name':item.get('name'),
+                    'asset_type':(item.get('assetType') or {}).get('id'),
+                    'reason':'Layered clothing / WrapLayer requires an R15 rig'})
+            else:
+                kept_r6_assets.append(item)
+        assets=kept_r6_assets
     missing_models=[item['id'] for item in assets if not (_data_root()/f'avatar-models/{item["id"]}.rbxm').exists()]
     if clothing_enabled:
         for asset in avatar['assets']:
@@ -864,9 +937,13 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     next_id,removed_clothing,added_clothing,updated_body_colors=_apply_clothing_and_colors(
         state.schema,own,root_ref,root,avatar,selected_classic,
         replace_server and not (missing_models and defer_missing_models),
-        clothing_enabled and not (missing_models and defer_missing_models),
+        clothing_enabled and not native_details_reused and not (missing_models and defer_missing_models),
         new_tag,prop_tag,delete_tag,cand_protocol,next_id,payload,
         recreate_body_colors=slim_mode,identifiers=identifiers)
+    if native_details_reused and clothing_enabled:
+        types={a['id']:a.get('assetType',{}).get('id') for a in avatar['assets']}
+        added_clothing=[{**g,'asset_type':types[g['asset_id']]} for g in native_runtime_details['clothing']
+                        if g.get('parent_reference')==root_ref]
     updated_animations=[]
     if description is not None and not (missing_models and defer_missing_models):
         desc_props={p['name']:str(p.get('value','')) for p in description['properties']}
@@ -884,9 +961,17 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
         records,added_emotes=equipped_emote_records(state.schema,own,emotes,prop_tag=prop_tag)
         for record in records:payload+=record
         emote_update_count=len(records)
+    physical_start=len(payload.records)
     next_id,physical_added=_append_physical_accessories(
         state.schema,own,root_ref,root,avatar,assets,socket_attachments,identifiers,next_id,new_tag,cand_protocol,payload,
         primary_mounts=_slim_primary_mounts(own,root_ref,companion_own,companion_ref) if slim_mode else None)
+    physical_records=payload.records[physical_start:]
+    cursor=0;physical_groups=[]
+    for accessory in physical_added:
+        end=cursor+len(accessory['instance_ids'])
+        physical_groups.append(b''.join(physical_records[cursor:end]));cursor=end
+    if cursor!=len(physical_records):raise ValueError('Accessory record group is incomplete')
+    payload.records[physical_start:]=physical_groups
     if slim_mode and physical_added:
         phys_ids={x['asset_id'] for x in physical_added}
         added=[x for x in added if x['asset_id'] not in phys_ids]+physical_added
@@ -946,6 +1031,14 @@ def build(capture,avatar_override=None,write_output=True,defer_missing_models=Fa
     if live_socket_snapshot is not None:
         plan['native_socket_bootstrap']={'character_reference':root_ref,'memory_written':False,
                                        'part_count':len(live_socket_snapshot['parts'])}
+    if native_runtime_details is not None:
+        from live_accessory_mounts import DETAIL_REVISION
+        garments={g['asset_id']:g for g in native_details['clothing']}
+        if not native_details_reused:
+            native_runtime_details['clothing'].extend({**garments[g['asset_id']],**g,'parent_reference':root_ref} for g in added_clothing)
+            native_runtime_details['instance_ids'].extend(g['instance_id'] for g in added_clothing)
+        plan['runtime_details']=native_runtime_details
+        plan['detail_revision']=DETAIL_REVISION
     plan['added_body_parts']=added_body
     plan['replaced_body_parts']=replaced_body
     plan['body_preview']=body_report

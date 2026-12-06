@@ -58,6 +58,8 @@ local function audit(character, result)
         result.verifiedSamples += 1
     end
     result.accessories = count
+    result.minAccessories=math.min(result.minAccessories,count)
+    result.maxAccessories=math.max(result.maxAccessories,count)
 end
 local function keys(set)
     local out = {}
@@ -85,6 +87,7 @@ remote.OnClientEvent:Connect(function(action, request)
     text.Text = request.title .. " | " .. request.phase .. " | native Roblox outfit test"
     local result = {tag=request.tag,phase=request.phase,frames=0,verifiedSamples=0,
         maxJointError=0,maxSocketError=0,unverified={},wrongParent={},mountParts={},accessories=0,
+        minAccessories=math.huge,maxAccessories=0,
         movementDistance=0,verticalGain=0,visibleJointSamples=0}
     local origin = root.Position
     local start = os.clock()

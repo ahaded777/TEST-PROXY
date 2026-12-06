@@ -611,6 +611,12 @@ def construct_0749_r6_body(
         s_head_id = ref_int(server_head['reference'])
         records.append(make_prop_update(schema, s_head_id, server_head['class'], 'Transparency', 1.0, prop_tag=0xe7))
         records.append(make_prop_update(schema, s_head_id, server_head['class'], 'CastShadow', False, prop_tag=0xe7))
+        for row in own:
+            if row.get('parent') == server_head['reference'] and row.get('class') == 'Decal':
+                if make_delete_instance is not None:
+                    records.append(make_delete_instance(ref_int(row['reference'])))
+                else:
+                    records.append(make_prop_update(schema, ref_int(row['reference']), 'Decal', 'Transparency', 1.0, prop_tag=0xe7))
         replaced_parts.append(head_meta)
 
     return records, replaced_parts, effective_atts, cur_id

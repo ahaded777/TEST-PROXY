@@ -88,5 +88,27 @@ class PreparationTimingTests(unittest.TestCase):
                     probe(123,capture_dir=capture)
                 library.assert_not_called()
 
+    def test_waiting_for_native_character_does_not_redecode_the_whole_scene(self):
+        from live_accessory_mounts import Unavailable
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);cap=root/'capture';cap.mkdir()
+            for name in ('packets.hex','metadata.jsonl'):(cap/name).write_text('')
+            clock=[0.0]
+            def sleep(seconds):
+                clock[0]+=seconds
+                path=cap/'packets.hex';stamp=path.stat().st_mtime_ns+1000000;os.utime(path,ns=(stamp,stamp))
+            transport={'client_hello_reassembled':True,'matching_keylog_labels':['SERVER_TRAFFIC_SECRET_0'],'authenticated_application_packets':1}
+            replication={'own_character_reference':'p:0x123','own_character_classes':{'Part':3}}
+            with patch.object(preparation,'ROOT',root),patch.object(preparation.sys,'platform','win32'), \
+                 patch.object(preparation.time,'monotonic',side_effect=lambda:clock[0]),patch.object(preparation.time,'sleep',side_effect=sleep), \
+                 patch.object(preparation,'decode_transport',return_value=transport) as decode, \
+                 patch.object(preparation,'extract') as extract,patch.object(preparation,'decode_instances',return_value=replication) as scene, \
+                 patch('live_accessory_mounts.capture_socket_snapshot',side_effect=Unavailable('No active character')) as native, \
+                 patch.object(preparation,'build') as build:
+                with self.assertRaises(RuntimeError):
+                    preparation.prepare(123,arm=True,timeout=2.5,expected_capture=cap,live_body_mode='r15-0749')
+            decode.assert_called_once();extract.assert_called_once();scene.assert_called_once();build.assert_not_called()
+            self.assertGreater(native.call_count,1)
+
 
 if __name__=='__main__':unittest.main()

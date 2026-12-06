@@ -83,6 +83,10 @@ def handle(inventory,method,target,fields):
         body_assets.validate_selection(snapshot)
         inventory.data.setdefault('localAvatars',{})[str(uid)]=snapshot
         inventory.data.setdefault('localAvatarConfigurations',{})[str(uid)]=copy.deepcopy(row['avatarConfigurations'])
+        backups=inventory.data.get('localR15SwitchBackups')
+        if isinstance(backups,dict):
+            backups.pop(str(uid),None)
+            if not backups:inventory.data.pop('localR15SwitchBackups',None)
     elif path.endswith(('/update','/rename')) or method=='PATCH':
         changes={}
         if 'name' in fields:

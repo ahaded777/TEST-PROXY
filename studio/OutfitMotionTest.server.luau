@@ -17,11 +17,12 @@ local function emit(kind,data)
     data.scope="StudioPlayerOutfitTest"
     data.proxyTransportVerified=false
     data.accountAvatarSaved=false
+    data.accessoryCreationMode=spec.forceAccessoryInstances and "direct_instances" or "native_description"
     print("OUTFIT_MOTION_TEST "..HttpService:JSONEncode(data))
 end
 local ended=false
 if spec.autoEnd then
-    task.delay(360,function()
+    task.delay(spec.testTimeoutSeconds or 360,function()
         if not ended then
             emit("timeout",{complete=false})
             game:GetService("StudioTestService"):EndTest({complete=false,reason="Outfit suite timed out"})
@@ -85,12 +86,48 @@ local function sample(title,phase,duration)
 end
 local function spawn(desc)
     local previous=player.Character
-    player:LoadCharacterWithHumanoidDescriptionAsync(desc)
+    if spec.rigType=="R6" then
+        player:LoadCharacterAsync()
+        player.Character:WaitForChild("Humanoid"):ApplyDescriptionResetAsync(desc)
+    else
+        player:LoadCharacterWithHumanoidDescriptionAsync(desc)
+    end
     local character=player.Character
     assert(character and character~=previous,"No new player character")
+    if spec.forceAccessoryInstances then
+        assert(localCopy and spec.rigType=="R6","Direct accessory comparison must remain local R6")
+        for _,item in character:GetChildren() do if item:IsA("Accessory") then item:Destroy() end end
+        for _,entry in desc:GetAccessories(true) do
+            local cache=game:GetService("ServerStorage"):FindFirstChild(spec.cacheFolderName or "OutfitComparisonAssets")
+            local source=cache and cache:FindFirstChild(tostring(entry.AssetId))
+            assert(source,"Missing comparison accessory "..entry.AssetId)
+            local accessory=source:Clone()
+            local handle=accessory:FindFirstChild("Handle")
+            local attachment=handle and handle:FindFirstChildWhichIsA("Attachment")
+            assert(handle and attachment,"Accessory has no rigid socket")
+            local socket
+            for _,part in character:GetChildren() do
+                if part:IsA("BasePart") and part.Name~="HumanoidRootPart" then
+                    local found=part:FindFirstChild(attachment.Name)
+                    if found and found:IsA("Attachment") then assert(not socket,"Ambiguous socket");socket=found end
+                end
+            end
+            assert(socket,"R6 limb socket missing: "..attachment.Name)
+            for _,old in handle:GetChildren() do if old:IsA("JointInstance") then old:Destroy() end end
+            handle.Anchored=false;handle.CanCollide=false;handle.CanTouch=false;handle.CanQuery=false;handle.Massless=true
+            handle.CFrame=socket.WorldCFrame*attachment.CFrame:Inverse()
+            local weld=Instance.new("Weld");weld.Name="AccessoryWeld"
+            weld.Part0=handle;weld.Part1=socket.Parent;weld.C0=attachment.CFrame;weld.C1=socket.CFrame;weld.Parent=handle
+            accessory.Parent=character
+        end
+    end
     local untilTime=os.clock()+20
-    while not player:HasAppearanceLoaded() and os.clock()<untilTime do task.wait(.1) end
-    assert(player:HasAppearanceLoaded(),"Appearance did not finish loading")
+    if spec.rigType~="R6" then
+        while not player:HasAppearanceLoaded() and os.clock()<untilTime do task.wait(.1) end
+        assert(player:HasAppearanceLoaded(),"Appearance did not finish loading")
+    end
+    emit("spawn_observed",{rigType=character:WaitForChild("Humanoid").RigType.Name,
+        appearanceLoadedFlag=player:HasAppearanceLoaded()})
     character:PivotTo(CFrame.new(0,5,0))
     local failures={}
     local complete=false
@@ -115,7 +152,8 @@ for index,case in spec.cases do
         local desc=description(case.description)
         local character,failedAssets,preloadComplete=spawn(desc)
         local humanoid=character:FindFirstChildOfClass("Humanoid")
-        assert(humanoid and humanoid.RigType==Enum.HumanoidRigType.R15,"Expected R15 player")
+        local expectedRig=spec.rigType or "R15"
+        assert(humanoid and humanoid.RigType.Name==expectedRig,"Expected "..expectedRig.." player; actual="..(humanoid and humanoid.RigType.Name or "missing"))
         local applied=humanoid:GetAppliedDescription()
         local appliedIds={}
         for _,accessory in applied:GetAccessories(true) do appliedIds[tostring(accessory.AssetId)]=true end
@@ -126,29 +164,33 @@ for index,case in spec.cases do
         local phases={sample(case.name,"idle",1.5),sample(case.name,"run",2.5),sample(case.name,"jump",2)}
         if index==1 then table.insert(phases,sample(case.name,"sit",1.5)) end
         local expectedAccessories=#case.description.accessories
-        local passed=#missing==0 and preloadComplete and #failedAssets==0
+        local passed=#missing==0
         local conclusive=true
         for _,phase in phases do
             passed=passed and phase.error==nil and phase.characterStable and phase.accessories==expectedAccessories and #phase.wrongParent==0
+            if phase.minAccessories and phase.minAccessories~=expectedAccessories then passed=false end
             if not phase.verifiedSamples or phase.verifiedSamples==0 or #phase.unverified>0 then conclusive=false end
             if phase.maxJointError and phase.maxJointError>.15 then passed=false end
             if phase.maxSocketError and phase.maxSocketError>.3 then passed=false end
             if phase.phase=="run" and (not phase.movementDistance or phase.movementDistance<1) then passed=false end
             if phase.phase=="jump" and (not phase.verticalGain or phase.verticalGain<1) then passed=false end
         end
-        return {name=case.name,index=index,expectedAssets=case.assetCount,expectedAccessories=expectedAccessories,
+        return {name=case.name,index=index,rigType=humanoid.RigType.Name,expectedAssets=case.assetCount,expectedAccessories=expectedAccessories,
             missingDescriptionAccessories=missing,preloadComplete=preloadComplete,failedAssets=failedAssets,
-            phases=phases,structuralPass=passed,passed=passed and conclusive,socketVerificationConclusive=conclusive}
+            phases=phases,motionPassed=passed,structuralPass=passed,
+            passed=passed and conclusive and preloadComplete and #failedAssets==0,socketVerificationConclusive=conclusive}
     end)
     if not ok then result={name=case.name,index=index,passed=false,error=tostring(result)} end
     table.insert(outcomes,result)
     emit("case_result",result)
 end
 -- Recreate the original problem outfit once more to test a second generation.
+local respawnResult
 local ok,problem=pcall(function()
     local first=spec.cases[1]
     spawn(description(first.description))
     local result=sample(first.name.." / respawn","run",3)
+    respawnResult=result
     emit("respawn_result",result)
 end)
 if not ok then emit("respawn_result",{error=tostring(problem)}) end
@@ -161,7 +203,9 @@ emit("summary",{complete=true,cases=#outcomes,passed=passed,failed=failed,inconc
 remote:FireClient(player,"finished",string.format("Outfit tests complete: %d/%d conclusive passes. Check Output for results.",passed,#outcomes))
 ended=true
 if spec.autoEnd then
+    if spec.holdReviewSeconds then task.wait(spec.holdReviewSeconds) end
     task.wait(1)
     game:GetService("StudioTestService"):EndTest({complete=true,cases=#outcomes,passed=passed,
-        failed=failed,inconclusive=inconclusive,proxyTransportVerified=false,slimRenderingVerified=false})
+        failed=failed,inconclusive=inconclusive,outcomes=outcomes,respawn=respawnResult,
+        proxyTransportVerified=false,slimRenderingVerified=false})
 end

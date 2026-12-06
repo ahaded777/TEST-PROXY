@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from prepare_game_skin_test import prepare,UnsupportedSession,IncompleteAppearance,SupersededSession
 from atomic_game_plan import publish
+from game_capture_index import session_markers,modified_since
 import psutil
 
 ROOT=Path(__file__).resolve().parent
@@ -32,17 +33,16 @@ def retry_ready(previous,current,now):
 
 
 def current_verified_capture(markers, player_pid):
-    latest = None
-    for marker in markers:
+    for marker in reversed(markers):
         try:
             data = json.loads(marker.read_text())
             if data.get('replication_verified') and data.get('player_pid') == player_pid:
                 report = json.loads((marker.parent/'replication-report.json').read_text())
                 if report.get('own_character_reference') and report.get('own_player_reference'):
-                    latest = marker
+                    return marker
         except (OSError, ValueError):
             pass
-    return latest
+    return None
 
 
 def _find_replacement_player(target_exe, exclude_pid):
@@ -72,6 +72,7 @@ def _find_replacement_player(target_exe, exclude_pid):
 
 
 def watch(player_pid,resume_current=False,allow_server_body_fallback=False,clothing_mode=None,player_path=None,handoff_grace=2.0,live_body_mode=None):
+    data_root=_data_root()
     target_exe=player_path if isinstance(player_path,str) and player_path else None
     try:
         player=psutil.Process(player_pid)
@@ -115,7 +116,7 @@ def watch(player_pid,resume_current=False,allow_server_body_fallback=False,cloth
     # are eligible for this watcher.
     cutoff=time.time()-5
     if resume_current:
-        markers=sorted((_data_root()/'game-udp').glob('*/game-session-marker.json'))
+        markers=session_markers(data_root)
         if markers:cutoff=min(cutoff,markers[-1].stat().st_mtime)
     done=set()
     deferred={}
@@ -126,10 +127,11 @@ def watch(player_pid,resume_current=False,allow_server_body_fallback=False,cloth
         print('[AUTO SKINS] Waiting for a new game handshake',flush=True)
         while alive():
             if native_pid != player_pid:
-                if native_monitor:native_monitor[0].set()
+                if native_monitor:
+                    native_monitor[0].set();native_monitor[1].join(timeout=1)
                 from live_accessory_mounts import start_monitor
-                native_monitor=start_monitor(player_pid);native_pid=player_pid
-            markers=sorted((_data_root()/'game-udp').glob('*/game-session-marker.json'))
+                native_monitor=start_monitor(player_pid,root=data_root);native_pid=player_pid
+            markers=session_markers(data_root)
             current=current_verified_capture(markers,player_pid)
             if current:
                 # Older custom rigs must not overwrite a newer live plan/status
@@ -137,7 +139,7 @@ def watch(player_pid,resume_current=False,allow_server_body_fallback=False,cloth
                 for marker in markers:
                     if marker.parent.name < current.parent.name:
                         done.add(marker);retries.pop(marker,None);deferred.pop(marker,None)
-            pending=[marker for marker in markers if marker not in done and marker.stat().st_mtime>=cutoff]
+            pending=[marker for marker in markers if marker not in done and modified_since(marker,cutoff)]
             if not pending:
                 # A newer CDN handshake must not strand an older game session
                 # whose keys or selected model files have just arrived.
@@ -146,7 +148,7 @@ def watch(player_pid,resume_current=False,allow_server_body_fallback=False,cloth
                         continue
                     ready=retry_ready(retries.get(marker),retry_snapshot(marker),time.monotonic())
                     waiting=deferred.get(marker,[])
-                    if waiting and all((_data_root()/f'avatar-models/{asset}.rbxm').exists() for asset in waiting):
+                    if waiting and all((data_root/f'avatar-models/{asset}.rbxm').exists() for asset in waiting):
                         ready=True
                         deferred.pop(marker,None)
                     if ready:pending.append(marker)
@@ -178,7 +180,7 @@ def watch(player_pid,resume_current=False,allow_server_body_fallback=False,cloth
                         'unsupported_selected_assets':error.unsupported,'deferred_model_assets':error.deferred,
                         'selected_asset_coverage_complete':False,'appearance_verified':False}
                     publish(marker.parent/'auto-skin-result.json',result)
-                    publish(_data_root()/'game-skin-status.json',{
+                    publish(data_root/'game-skin-status.json',{
                         'phase':'incomplete_appearance_blocked','capture':marker.parent.name,
                         'sent':False,'appearance_verified':False,'error':str(error)})
                     print('[AUTO SKINS] No partial outfit armed: '+str(error),flush=True)
@@ -192,14 +194,15 @@ def watch(player_pid,resume_current=False,allow_server_body_fallback=False,cloth
                     retries[marker]=(time.monotonic()+2,retry_snapshot(marker))
                     result={'armed':False,'error':type(error).__name__+': '+str(error)[:160]}
                     (marker.parent/'auto-skin-result.json').write_text(json.dumps(result,indent=2))
-                    try:publish(_data_root()/'game-skin-status.json',{
+                    try:publish(data_root/'game-skin-status.json',{
                         'phase':'preparation_failed','capture':marker.parent.name,
                         'sent':False,'appearance_verified':False,'error':result['error']})
                     except OSError:pass
                     print('[AUTO SKINS] No changes applied: '+result['error'],flush=True)
-            time.sleep(0.1)
+            time.sleep(0.5)
     finally:
-        if native_monitor:native_monitor[0].set()
+        if native_monitor:
+            native_monitor[0].set();native_monitor[1].join(timeout=1)
         print('[AUTO SKINS] Watcher stopped',flush=True)
 
 

@@ -9,6 +9,7 @@ from extract_quic_payloads import extract
 from decode_game_instances import decode as decode_instances
 from build_game_skin_plan import build
 from atomic_game_plan import publish
+from game_capture_index import session_markers
 
 ROOT=Path(__file__).resolve().parent
 
@@ -48,6 +49,8 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
     last_error=None
     last_snapshot=None
     last_attempt=0
+    decoded_capture=None
+    decoded_replication=None
     timings={}
     attempts=0
     timeline={}
@@ -61,7 +64,7 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
         try:
             capture=Path(expected_capture).resolve() if expected_capture else sorted((_data_root()/'game-udp').glob('*/packets.hex'))[-1].parent
             if expected_capture:
-                markers=sorted((_data_root()/'game-udp').glob('*/game-session-marker.json'))
+                markers=session_markers(_data_root())
                 if markers and markers[-1].parent.resolve()!=capture:
                     newer=markers[-1].parent/'replication-report.json'
                     if newer.exists() and json.loads(newer.read_text()).get('own_character_reference'):
@@ -77,24 +80,31 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             # Appearance construction reads server replication only. Retain the
             # bidirectional raw capture and handshake verification, but keep
             # outgoing application decoding off this preparation path.
-            transport=timed('transport_seconds',lambda:decode_transport(capture,server_only=True))
-            if transport.get('application_protocol_kind')=='http3':
-                raise UnsupportedSession('Captured HTTP/3 traffic is not supported Roblox character replication; waiting for a game-session capture')
-            if not transport['client_hello_reassembled']:raise ValueError('Waiting for complete game ClientHello')
-            mark('handshake_available')
-            if 'SERVER_TRAFFIC_SECRET_0' not in transport['matching_keylog_labels']:
-                timed('key_verification_seconds',lambda:probe(pid,seconds=30,capture_dir=capture))
+            if decoded_capture==capture:
+                replication=decoded_replication
+            else:
                 transport=timed('transport_seconds',lambda:decode_transport(capture,server_only=True))
-            if 'SERVER_TRAFFIC_SECRET_0' in transport['matching_keylog_labels']:
-                mark('session_keys_available')
-            if not transport['authenticated_application_packets']:raise ValueError('Waiting for authenticated application traffic')
-            mark('authenticated_application_available')
-            timed('stream_extraction_seconds',lambda:extract(capture))
-            replication=timed('instance_decode_seconds',lambda:decode_instances(capture))
-            if replication.get('decode_blocker'):
-                raise ValueError('Authenticated session uses an unsupported replication layout; '
-                                 'current-session own-character decoding is required before arming')
-            if not replication['own_character_reference']:raise ValueError('Waiting for own character replication')
+                if transport.get('application_protocol_kind')=='http3':
+                    raise UnsupportedSession('Captured HTTP/3 traffic is not supported Roblox character replication; waiting for a game-session capture')
+                if not transport['client_hello_reassembled']:raise ValueError('Waiting for complete game ClientHello')
+                mark('handshake_available')
+                if 'SERVER_TRAFFIC_SECRET_0' not in transport['matching_keylog_labels']:
+                    timed('key_verification_seconds',lambda:probe(pid,seconds=30,capture_dir=capture))
+                    transport=timed('transport_seconds',lambda:decode_transport(capture,server_only=True))
+                if 'SERVER_TRAFFIC_SECRET_0' in transport['matching_keylog_labels']:
+                    mark('session_keys_available')
+                if not transport['authenticated_application_packets']:raise ValueError('Waiting for authenticated application traffic')
+                mark('authenticated_application_available')
+                timed('stream_extraction_seconds',lambda:extract(capture))
+                replication=timed('instance_decode_seconds',lambda:decode_instances(capture))
+                if replication.get('decode_blocker'):
+                    raise ValueError('Authenticated session uses an unsupported replication layout; '
+                                     'current-session own-character decoding is required before arming')
+                if not replication['own_character_reference']:raise ValueError('Waiting for own character replication')
+                # Once this authenticated connection has its schema and owner,
+                # native respawns/model downloads do not need the whole scene
+                # decoded again. Native bootstrap still validates every retry.
+                decoded_capture=capture;decoded_replication=replication
             mark('own_character_identified')
             build_options={'defer_missing_models':True,'write_output':False,'return_plan':True}
             if body_preview_mode:build_options['body_preview_mode']=body_preview_mode
@@ -102,16 +112,41 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
             if clothing_mode:build_options['clothing_mode']=clothing_mode
             if allow_server_body_fallback:build_options['allow_server_body_fallback']=True
             def build_current_outfit():
+                from live_accessory_mounts import capture_socket_snapshot,Unavailable
+                classes=replication.get('own_character_classes')
+                if (live_body_mode and sys.platform=='win32' and isinstance(classes,dict) and
+                    classes.get('Part',0)+classes.get('MeshPart',0)<16):
+                    # SLIM can omit the whole rig. Resolve actual limbs before
+                    # a layered item reaches the rigid-only root fallback.
+                    try:sockets=capture_socket_snapshot(pid,capture,_data_root())
+                    except Unavailable as native_error:
+                        from body_assets import classify_rig
+                        try:
+                            wire=json.loads((capture/'own-character-candidates.json').read_text())
+                            portable=classify_rig(wire,replication['own_character_reference'])['rig_type'] in ('R6','R15')
+                        except (OSError,ValueError,KeyError):portable=False
+                        if not portable:raise native_error
+                    else:return build(capture,**build_options,live_socket_snapshot=sockets)
                 try:
-                    return build(capture,**build_options)
+                    candidate=build(capture,**build_options)
                 except ValueError as error:
-                    if 'Character attachment missing:' not in str(error):
+                    if not any(message in str(error) for message in
+                               ('Character attachment missing:','Layered accessories require a limb socket;')):
                         raise
                     # The repair monitor needs an enabled plan. Bootstrap here
                     # when omitted R6 limbs/sockets prevent that first plan.
-                    from live_accessory_mounts import capture_socket_snapshot
                     sockets=capture_socket_snapshot(pid,capture,_data_root())
                     return build(capture,**build_options,live_socket_snapshot=sockets)
+                rig=candidate.get('server_rig_classification',{}).get('rig_type')
+                if live_body_mode and (rig=='CustomRig' or (rig=='R6' and sys.platform=='win32')):
+                    try:sockets=capture_socket_snapshot(pid,capture,_data_root())
+                    except Unavailable:
+                        if rig!='R6':raise
+                        # A fully decoded R6 rig retains its existing portable
+                        # serializer when this build has no native reader.
+                        return candidate
+                    return build(capture,**build_options,live_socket_snapshot=sockets)
+                return candidate
             result=timed('outfit_build_seconds',build_current_outfit)
             plan=result.pop('prepared_plan')
             mark('appearance_plan_built')
@@ -137,7 +172,7 @@ def prepare(pid,arm=False,timeout=40,expected_capture=None,body_preview_mode=Non
                 mark('plan_published')
             elapsed=round(time.monotonic()-started,3)
             print(f'[AUTO SKINS] Outfit prepared in {elapsed:.3f}s ({attempts} attempts)',flush=True)
-            return {'armed':applied,'capture':str(capture),'character':replication['own_character_reference'],**result,'enabled':applied,
+            return {'armed':applied,'capture':str(capture),'character':plan.get('character_reference',replication['own_character_reference']),**result,'enabled':applied,
                     'preparation_seconds':elapsed,'preparation_attempts':attempts,'stage_timings':timings,
                     'readiness_timeline_seconds':timeline,'wait_history':waits,
                     'plan_publication':publication,

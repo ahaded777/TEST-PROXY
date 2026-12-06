@@ -11,7 +11,9 @@ from studio_avatar_fixture import fixture
 ROOT=Path(__file__).resolve().parent
 
 
-def prepare(state,target,output,local_copy=False):
+def prepare(state,target,output,local_copy=False,rig='R15'):
+    if rig not in ('R6','R15'):raise ValueError('Unknown outfit test rig')
+    if rig=='R6' and not local_copy:raise ValueError('R6 comparison requires an isolated local copy')
     owner=state['activeUserId']
     if target.get('creatorType')!='User' or target.get('creatorId')!=owner or target.get('studioUserId')!=owner:
         raise ValueError('The active account must own the Studio test place')
@@ -25,7 +27,7 @@ def prepare(state,target,output,local_copy=False):
         description=fixture(model,'owned_studio_player_test',ROOT/'diagnostics/avatar-models')['cases'][0]['description']
         cases.append({'name':name,'fingerprint':identity,'description':description,'assetCount':len(model.get('assets',[]))})
     spec={'ownerId':owner,'placeId':target['placeId'],'universeId':target['universeId'],'cases':cases,
-          'scope':'StudioPlayerOutfitTest','proxyTransportVerified':False,'accountAvatarSaved':False}
+          'scope':'StudioPlayerOutfitTest','proxyTransportVerified':False,'accountAvatarSaved':False,'rigType':rig}
     root=ET.Element('roblox',{'version':'4'})
     model=ET.SubElement(root,'Item',{'class':'Model','referent':'TESTS'})
     props=ET.SubElement(model,'Properties');ET.SubElement(props,'string',{'name':'Name'}).text='TemporaryOutfitMotionTests'
@@ -48,6 +50,16 @@ local localCopy=spec.allowLocalCopy and game.PlaceId==0 and game.GameId==0
 assert(localCopy or (game.PlaceId==spec.placeId and game.GameId==spec.universeId),"Wrong test place")
 assert(localCopy or (game.CreatorType==Enum.CreatorType.User and game.CreatorId==spec.ownerId),"Wrong creator")
 assert(game:GetService("StudioService"):GetUserId()==spec.ownerId,"Wrong Studio account")
+if spec.rigType=="R6" then
+    assert(localCopy,"R6 comparison must remain local")
+    local rules=Instance.new("AvatarRules");rules.Name="R6ComparisonRules"
+    local body=Instance.new("AvatarBodyRules");body.AvatarType=Enum.GameAvatarType.R6;body.Parent=rules
+    rules.Parent=game:GetService("StarterPlayer")
+    game:GetService("StarterPlayer").PlaceAvatarRules=rules
+    local prototype=game:GetService("Players"):CreateHumanoidModelFromDescriptionAsync(Instance.new("HumanoidDescription"),Enum.HumanoidRigType.R6)
+    assert(prototype:FindFirstChildOfClass("Humanoid").RigType==Enum.HumanoidRigType.R6,"R6 prototype failed")
+    prototype.Name="StarterCharacter";prototype.Parent=game:GetService("StarterPlayer")
+end
 local testing=game:GetService("StudioTestService")
 local readyUntil=os.clock()+30
 repeat task.wait(.2) until testing.EditModeActive or os.clock()>readyUntil
@@ -74,7 +86,8 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,default=ROOT/'diagnostics/slim-avatar-lab/OutfitMotionTests.rbxmx')
     parser.add_argument('--local-copy',action='store_true',help='Use an isolated copy of the owned lab; does not verify cloud SLIM')
+    parser.add_argument('--rig',choices=('R6','R15'),default='R15')
     args=parser.parse_args()
     state=json.loads((ROOT/'diagnostics/local-inventory.json').read_text())
     target=json.loads((ROOT/'diagnostics/slim-avatar-lab/target.json').read_text())
-    print(json.dumps(prepare(state,target,args.output,args.local_copy),indent=2))
+    print(json.dumps(prepare(state,target,args.output,args.local_copy,args.rig),indent=2))

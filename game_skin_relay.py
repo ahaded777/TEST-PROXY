@@ -115,6 +115,15 @@ class GameSkinRelay:
         self.mtime=None;self.plan=None;self.contexts={};self.expected={};self.sent=False;self.synced=False;self.identity=None
         self.payloads=[];self.batch_index=0
         self.transport_identity=None
+        self.counter_search={};self.counter_misses=0;self.last_transport_status=0
+
+    def transport_status(self,phase,**extra):
+        now=time.monotonic()
+        if now-self.last_transport_status<2:return
+        self.last_transport_status=now
+        (_data_root()/'game-skin-transport-status.json').write_text(json.dumps({
+            'phase':phase,'observed_monotonic':now,'target_peer':self.plan.get('peer'),
+            'receive_only':True,**extra},indent=2))
 
     def status(self,phase,**extra):
         now=time.monotonic()
@@ -190,6 +199,7 @@ class GameSkinRelay:
         if not continuing:
             self.contexts=contexts;self.expected={key=='True':value for key,value in plan['expected_packet_numbers'].items()}
             self.synced=False
+            self.counter_search={};self.counter_misses=0
         self.transport_identity=transport_identity
         self.identity=identity;self.plan=plan;self.sent=False;self.mtime=mtime
         self.payloads=payloads;self.batch_index=0
@@ -202,7 +212,9 @@ class GameSkinRelay:
         original=message.content
         try:
             if not self.load() or message.from_client:return original
-            if tuple(flow.server_conn.address)!=tuple(self.plan['peer']):return original
+            if tuple(flow.server_conn.address)!=tuple(self.plan['peer']):
+                if not self.sent:self.transport_status('waiting_for_target_peer',observed_peer=flow.server_conn.address)
+                return original
             if len(original)<4:return original
             offset=original[3] if original[:3]==b'\x01\0\0' else 0
             packet=original[offset:]
@@ -216,8 +228,12 @@ class GameSkinRelay:
             plain_header,truncated=pair.recv.hp.remove(packet,1+cid_length)
             window=1<<(8*((plain_header[0]&3)+1))
             offsets=[0]
-            limit=4 if self.synced else 1024
-            for step in range(1,limit):
+            # Search progressively across packets. Repeating 2,047 failed
+            # decryptions on every datagram stalls the proxy and never reaches
+            # a session more than 1,024 truncated-counter windows ahead.
+            start=1 if self.synced else self.counter_search.get(window,1)
+            limit=4 if self.synced else 17
+            for step in range(start,start+limit-1):
                 offsets.append(step*window)
                 if step<=4 or not self.synced:offsets.append(-step*window)
             for delta in offsets:
@@ -225,8 +241,15 @@ class GameSkinRelay:
                     header,payload,pn=pair.decrypt_packet(packet,1+cid_length,max(0,expected+delta))
                     break
                 except Exception:continue
-            if payload is None:return original
+            if payload is None:
+                self.counter_misses+=1
+                if self.synced and self.counter_misses>=8:self.synced=False
+                if not self.synced:self.counter_search[window]=start+limit-1
+                self.transport_status('waiting_for_authenticated_counter',counter_window=window,
+                                      searched_windows=self.counter_search.get(window,0))
+                return original
             self.synced=True
+            self.counter_misses=0;self.counter_search.clear()
             self.expected[False]=max(self.expected.get(False,0),pn+1)
             # Keep following the authenticated counter after the last batch.
             # A respawn repair must retain this connection's live epoch.
@@ -234,7 +257,9 @@ class GameSkinRelay:
             addition=self.payloads[self.batch_index]
             updated=append_accessories(payload,addition,int(self.plan.get('datagram_flow_id',5)),
                                        1452-len(original))
-            if updated is None:return original
+            if updated is None:
+                self.transport_status('waiting_for_replication_datagram',packet_authenticated=True,packet_bytes=len(original))
+                return original
             encoded=pair.recv.encrypt_packet(header,updated,pn)
             if len(encoded)+offset>1452:return original
             # Re-decrypt with the same validated context before exposing bytes.

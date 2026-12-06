@@ -82,6 +82,18 @@ class UnverifiedRecordBoundary(ValueError):
 
 
 def _read_build_value(reader,type_id,state,enum_id,deferred,*,join=False,protocol=None):
+    if type_id==27:
+        # The external research reader treats signed quaternion components as
+        # unsigned. Negative rotations then become sheared matrices and block
+        # otherwise valid body replacements. Keep its cardinal format intact.
+        start=reader.pos
+        position=struct.unpack('<3f',reader.read(12))
+        special=reader.u8()
+        if special==0:
+            from quaternion_wire import read_rotation
+            rotation=read_rotation(reader)
+            return f'Position={position} Rot={rotation}'
+        reader.pos=start
     if join and type_id in (1,33):
         return repr(reader.read(reader.varuint()).decode('utf-8','replace'))
     if (join or protocol=='ea') and type_id==47:
@@ -179,7 +191,7 @@ def candidate(payload,offset,schema_state,*,join=False,allow_unresolved_shared=F
     result={'reference':reference.format_short(),'peer':reference.peer_id,'instance_id':reference.instance_id,
             'class':cls.name,'class_id':class_id,'parent':parent.format_short(),
             'record_start':offset,'record_end':reader.pos,'properties':props}
-    allowed_next=(0,0xe1,0xe7,0x67,0x64,0xca,0x2b,0xdf,0xcf,0xfe,0x06) if protocol=='ea' else (0,0xc2,0x0d,0x4f,0x45,0x99,0x96,0xc1,0x64)
+    allowed_next=(0,0xe1,0xe7,0x67,0x64,0x1f,0xca,0x2b,0xdf,0xcf,0xfe,0x06) if protocol=='ea' else (0,0xc2,0x0d,0x4f,0x45,0x99,0x96,0xc1,0x64)
     if not join and reader.pos<len(payload) and payload[reader.pos] not in allowed_next:
         raise UnverifiedRecordBoundary(result, payload[reader.pos])
     schema_state.string_cache=state.string_cache
@@ -365,7 +377,18 @@ def _decode_ea_packet(packet,stream_offset,state,instances,failures,own_id,playe
         elif tag==0x2b:
             reader=BuildReader(packet);reader.pos=pos+1
             try:
-                reader.u32le();read_reference(reader);pos=reader.pos
+                count=reader.u32le()
+                if count>65536:raise ValueError('batch reference count exceeds bounds')
+                for _ in range(count):read_reference(reader)
+                pos=reader.pos
+            except Exception:break
+        elif tag==0x1f:
+            reader=BuildReader(packet);reader.pos=pos+1
+            try:
+                child_ref=read_reference(reader).format_short()
+                parent_ref=read_reference(reader).format_short()
+                _apply_property_update(instances,child_ref,'Parent',parent_ref)
+                pos=reader.pos
             except Exception:break
         elif tag in (0xcf,0xfe):
             break
@@ -476,9 +499,12 @@ def decode(capture=None):
         descendants.update(additions)
     own=[item for ref,item in instances.items() if ref in descendants]
     report={'candidate_instances':len(instances),'classes':dict(Counter(x['class'] for x in instances.values())),
+            'maximum_instance_id':max((x['instance_id'] for x in instances.values()),default=0),
             'main_stream_file':main_stream.name,
             'replication_protocol':'ea_lz4' if saw_ea else 'c3',
             'own_player_reference':player,'own_character_reference':root,
+            'service_instance_ids':{name:sorted({x['instance_id'] for x in instances.values() if x['class']==name})
+                                    for name in ('Workspace','Players')},
             'own_character_candidate_instances':len(own),
             'own_character_classes':dict(Counter(x['class'] for x in own)),
             'candidate_failures':dict(failures.most_common(8)),

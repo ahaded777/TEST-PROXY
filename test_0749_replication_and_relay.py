@@ -1377,6 +1377,131 @@ class Synthetic0749BodyTests(unittest.TestCase):
         self.assertTrue(any(row['class'] == 'Weld' and row.get('parent') in handles
                             for row in replayed.values()))
 
+    def test_ea_0x2b_multi_ref_0x1f_reparent_and_r6_head_decal_deletion(self):
+        schema = self._slim_schema()
+        decal_props = [
+            SchemaProperty(name='Name', type_id=49, type_name='t49', enum_id=0, network_id=len(schema.properties), instance_name='Decal'),
+            SchemaProperty(name='Transparency', type_id=11, type_name='t11', enum_id=0, network_id=len(schema.properties) + 1, instance_name='Decal'),
+        ]
+        schema.properties.extend(decal_props)
+        schema.instances.append(SchemaInstance(name='Decal', network_id=len(schema.instances), unknown=0, properties=decal_props))
+
+        import struct
+        from body_assets import describe as _  # ensure module imported
+        head_rec = builder.make_instance(schema, 'Part', 300, 1, {'Name': 'Head'}, new_tag=0xe1)
+        folder_rec = builder.make_instance(schema, 'Folder', 301, 0, {'Name': 'Temp'}, new_tag=0xe1)
+        reparent_rec = b'\x1f' + builder.ref(301) + builder.ref(1)
+        batch_2b_rec = b'\x2b' + struct.pack('<I', 3) + builder.ref(500) + builder.ref(501) + builder.ref(502)
+        decal_rec = builder.make_instance(schema, 'Decal', 302, 300, {'Name': 'face', 'Transparency': 0.0}, new_tag=0xe1)
+        pkt = b'\xea' + folder_rec + reparent_rec + batch_2b_rec + head_rec + decal_rec + b'\x00'
+
+        dec_state = DecoderState(schema=schema)
+        decoded = {}
+        failures = Counter()
+        _decode_ea_packet(pkt, 0, dec_state, decoded, failures, 123, None, None)
+        self.assertEqual(dict(failures), {})
+        self.assertIn('p:0x0000012C', decoded)
+        self.assertIn('p:0x0000012E', decoded)
+        self.assertEqual(decoded['p:0x0000012D']['parent'], 'p:0x00000001')
+
+        # Also verify construct_0749_r6_body deletes Head Decal when replacing Head
+        root_ref = 'p:0x00000001'
+        own_r6 = [
+            {'reference': root_ref, 'instance_id': 1, 'class': 'Model', 'parent': None, 'name': "'Player'", 'properties': []},
+            {'reference': 'p:0x00000002', 'instance_id': 2, 'class': 'Humanoid', 'parent': root_ref, 'name': "'Humanoid'", 'properties': []},
+            {'reference': 'p:0x0000012C', 'instance_id': 300, 'class': 'Part', 'parent': root_ref, 'name': "'Head'", 'properties': []},
+            {'reference': 'p:0x0000012E', 'instance_id': 302, 'class': 'Decal', 'parent': 'p:0x0000012C', 'name': "'face'", 'properties': []},
+        ]
+        for idx, pname in enumerate(('Torso', 'Left Arm', 'Right Arm', 'Left Leg', 'Right Leg'), start=10):
+            own_r6.append({'reference': f'p:0x{idx:08X}', 'instance_id': idx, 'class': 'Part', 'parent': root_ref, 'name': repr(pname), 'properties': []})
+        own_r6.append({'reference': 'p:0x00000020', 'instance_id': 32, 'class': 'Attachment', 'parent': 'p:0x0000012C', 'name': "'HatAttachment'", 'properties': []})
+        avatar = {'playerAvatarType': 'R6', 'scales': {'head': 1.0}, 'bodyColors': {'headColor': 'afadae'}, 'assets': [{'id': 7902, 'assetType': {'id': 79}}]}
+
+        def fake_read(_path):
+            return [
+                {'id': 0, 'class': 'SpecialMesh', 'parent': -1, 'properties': {
+                    'MeshId': 'rbxassetid://921779', 'MeshType': 5, 'Name': 'Mesh',
+                    'Offset': [0.0, 0.0, 0.0], 'Scale': [1.0, 1.0, 1.0],
+                    'TextureId': 'rbxassetid://127032', 'VertexColor': [1.0, 1.0, 1.0],
+                }},
+                {'id': 1, 'class': 'Vector3Value', 'parent': 0, 'properties': {'Name': 'HatAttachment', 'Value': [0.0, 0.6, 0.0]}},
+            ]
+
+        with tempfile.TemporaryDirectory() as td, patch.object(body_assets, 'read_model', side_effect=fake_read):
+            (Path(td) / '7902.rbxm').write_bytes(b'stub')
+            recs, _repl, _atts, _nid = body_0749.construct_0749_r6_body(
+                schema, own_r6, root_ref, avatar, Path(td), 9200000,
+                builder.make_instance,
+                make_delete_instance=lambda iid: builder.make_delete_instance(iid, delete_tag=0x64),
+                make_prop_update=builder.make_prop_update,
+            )
+        replayed = {r['reference']: r for r in own_r6}
+        r_fails = Counter()
+        for idx, batch in enumerate(builder.batch_records(recs, limit=900, envelope=b'\xea')):
+            _decode_ea_packet(batch, idx, DecoderState(schema=schema), replayed, r_fails, root_ref, None, None)
+        self.assertEqual(dict(r_fails), {})
+        self.assertNotIn('p:0x0000012E', replayed)
+
+    def test_r6_game_omits_wraplayer_layered_clothing_and_keeps_rigid_accessories(self):
+        schema = self._slim_schema()
+        root_ref = 'p:0x00000001'
+        own_r6 = [
+            {'reference': root_ref, 'instance_id': 1, 'class': 'Model', 'parent': None, 'name': "'Player'", 'properties': []},
+            {'reference': 'p:0x00000002', 'instance_id': 2, 'class': 'Humanoid', 'parent': root_ref, 'name': "'Humanoid'", 'properties': []},
+            {'reference': 'p:0x00000003', 'instance_id': 3, 'class': 'Part', 'parent': root_ref, 'name': "'HumanoidRootPart'", 'properties': []},
+            {'reference': 'p:0x00000004', 'instance_id': 4, 'class': 'Part', 'parent': root_ref, 'name': "'Head'", 'properties': []},
+            {'reference': 'p:0x00000005', 'instance_id': 5, 'class': 'Part', 'parent': root_ref, 'name': "'Torso'", 'properties': []},
+            {'reference': 'p:0x00000006', 'instance_id': 6, 'class': 'Part', 'parent': root_ref, 'name': "'Left Arm'", 'properties': []},
+            {'reference': 'p:0x00000007', 'instance_id': 7, 'class': 'Part', 'parent': root_ref, 'name': "'Right Arm'", 'properties': []},
+            {'reference': 'p:0x00000008', 'instance_id': 8, 'class': 'Part', 'parent': root_ref, 'name': "'Left Leg'", 'properties': []},
+            {'reference': 'p:0x00000009', 'instance_id': 9, 'class': 'Part', 'parent': root_ref, 'name': "'Right Leg'", 'properties': []},
+            {'reference': 'p:0x00000020', 'instance_id': 32, 'class': 'Attachment', 'parent': 'p:0x00000004', 'name': "'HatAttachment'", 'properties': []},
+        ]
+        hat_xml = '''<roblox><Item class="Accessory"><Properties><string name="Name">Crown</string></Properties>
+          <Item class="Part"><Properties><string name="Name">Handle</string><Vector3 name="size"><X>1</X><Y>1</Y><Z>1</Z></Vector3></Properties>
+            <Item class="Attachment"><Properties><string name="Name">HatAttachment</string>
+              <CoordinateFrame name="CFrame"><X>0</X><Y>0</Y><Z>0</Z><R00>1</R00><R01>0</R01><R02>0</R02><R10>0</R10><R11>1</R11><R12>0</R12><R20>0</R20><R21>0</R21><R22>1</R22></CoordinateFrame>
+            </Properties></Item>
+          </Item></Item></roblox>'''
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            diag = root / 'diagnostics'
+            (diag / 'avatar-models').mkdir(parents=True)
+            (diag / 'avatar-models/8001.rbxm').write_text(hat_xml, encoding='utf-8')
+            (diag / 'avatar-models/6501.rbxm').write_text(layered_accessory_xml(), encoding='utf-8')
+            (diag / 'local-inventory.json').write_text(json.dumps({
+                'activeUserId': 42,
+                'localAvatars': {'42': {
+                    'playerAvatarType': 'R15',
+                    'assets': [
+                        {'id': 6501, 'name': 'Guts Armor', 'assetType': {'id': 65}},
+                        {'id': 8001, 'name': 'Black Crown', 'assetType': {'id': 8}},
+                    ],
+                }},
+            }), encoding='utf-8')
+            cap_r6 = diag / 'game-udp/r6'
+            cap_r6.mkdir(parents=True)
+            DecoderState(schema=schema).save_schema(cap_r6 / 'network-schema.json')
+            (cap_r6 / 'own-character-candidates.json').write_text(json.dumps(own_r6), encoding='utf-8')
+            (cap_r6 / 'instances-candidates.json').write_text(json.dumps(own_r6), encoding='utf-8')
+            (cap_r6 / 'replication-report.json').write_text(json.dumps({
+                'own_character_reference': root_ref,
+                'replication_protocol': 'ea_lz4',
+            }), encoding='utf-8')
+            (cap_r6 / 'quic-session.json').write_text(json.dumps({'client_random': 'aa' * 32, 'cid_lengths': {'False': 8}}), encoding='utf-8')
+            (cap_r6 / 'quic-report.json').write_text(json.dumps({'authenticated_cipher_suites': ['AES_256_GCM_SHA384']}), encoding='utf-8')
+            (cap_r6 / 'quic-session.keys').write_text('SERVER_TRAFFIC_SECRET_0 ' + 'aa' * 32 + ' ' + ('11' * 48) + '\n', encoding='utf-8')
+            (cap_r6 / 'metadata.jsonl').write_text(json.dumps({'peer': ['127.0.0.1', 55555]}) + '\n', encoding='utf-8')
+            (cap_r6 / 'payloads').mkdir(exist_ok=True)
+            (cap_r6 / 'payloads/datagrams.jsonl').write_text('', encoding='utf-8')
+
+            with patch.object(builder, 'ROOT', root), patch.object(builder, '_data_root', return_value=diag):
+                res = builder.build(cap_r6, write_output=False, return_plan=True, live_body_mode='r15-0749')
+            self.assertEqual([a['asset_id'] for a in res['added_accessories']], [8001])
+            self.assertEqual(res['unsupported_selected_assets'], [])
+            self.assertTrue(any(o['asset_id'] == 6501 and 'WrapLayer' in o['reason'] for o in res['omitted_body_assets']))
+
 
 if __name__ == '__main__':
     unittest.main()

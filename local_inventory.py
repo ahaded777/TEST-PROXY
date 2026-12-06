@@ -474,6 +474,39 @@ class LocalInventory:
         print('[LOCAL PROFILE] Applied own-account cosmetic profile badge previews',flush=True)
         return result
 
+    def _is_r15_switch_asset(self, asset):
+        if not isinstance(asset, dict):
+            return False
+        kind = body_assets.asset_type(asset)
+        aid = number(asset.get('id'))
+        if kind is None and aid is not None:
+            for meta in self.data.get('metadata', {}).values():
+                if isinstance(meta, dict) and meta.get('id') == aid:
+                    kind = number(meta.get('assetTypeId'))
+                    break
+        if kind in range(64, 73) or kind == 79:
+            return True
+        if not aid:
+            return False
+        rbxm = self.path.parent / 'avatar-models' / f'{aid}.rbxm'
+        if not rbxm.is_file():
+            return False
+        if kind in (8, 41, 42, 43, 44, 45, 46, 47, 57, 58, 76, 77):
+            try:
+                from read_avatar_model import read_model
+                rows = read_model(rbxm)
+                handles = {r['id'] for r in rows if r['class'] in ('Part', 'MeshPart') and r['properties'].get('Name') == 'Handle'}
+                return any(r['class'] == 'WrapLayer' and r.get('parent') in handles for r in rows)
+            except (ValueError, OSError):
+                return False
+        if kind in (27, 28, 29, 30, 31):
+            try:
+                body_assets.describe(rbxm, kind, 'R6')
+                return False
+            except (ValueError, OSError):
+                return True
+        return False
+
     def apply_avatar(self, target, fields, baseline):
         uid = self.data.get('activeUserId')
         if not uid:
@@ -484,6 +517,9 @@ class LocalInventory:
             baseline = self.data.get('avatarBaselines', {}).get(str(uid), {})
         avatars = self.data.get('localAvatars', {})
         model = avatar_model.canonical(avatars.get(str(uid), baseline.get('avatarModel', {})))
+        previous_rig = str(model.get('playerAvatarType', 'R15')).upper()
+        previous_assets = copy.deepcopy(model.get('assets', []))
+        previous_scales = copy.deepcopy(model.get('scales', {}))
         # Older avatar endpoints send scales/colors as the root object.
         path=urlsplit(target).path.rstrip('/')
         if path.endswith('/set-scales'):fields={'scales':fields}
@@ -550,21 +586,103 @@ class LocalInventory:
                 entry.setdefault('assetType', {'id': type_id, 'name': type_name})
             enriched.append(entry)
         model['assets'] = enriched
-        model=avatar_model.canonical(model)
+        model = avatar_model.canonical(model)
+        new_rig = str(model.get('playerAvatarType', previous_rig or 'R15')).upper()
+        assets_updated = 'assets' in patch or 'assetIds' in patch
+        backups = self.data.setdefault('localR15SwitchBackups', {})
+        uid_key = str(uid)
+        if previous_rig != 'R6' and new_rig == 'R6':
+            # The editor can filter a head and layered garments in different
+            # requests. Snapshot the R15 selection before any of them arrive.
+            dropped_r15 = [copy.deepcopy(a) for a in previous_assets
+                           if isinstance(a, dict) and self._is_r15_switch_asset(a)]
+            dropped_scales = {k: previous_scales[k] for k in ('proportion', 'bodyType')
+                              if k in previous_scales}
+            backups[uid_key] = {
+                'assets': dropped_r15,
+                'scales': dropped_scales,
+            }
+        elif previous_rig == 'R6' and new_rig == 'R6' and assets_updated:
+            current_backup = backups.get(uid_key)
+            if isinstance(current_backup, dict):
+                new_ids = {number(a.get('id')) for a in model.get('assets', []) if isinstance(a, dict)}
+                dropped_r15 = [copy.deepcopy(a) for a in previous_assets
+                               if isinstance(a, dict) and number(a.get('id')) not in new_ids and self._is_r15_switch_asset(a)]
+                if dropped_r15:
+                    existing_backup_ids = {number(a.get('id')) for a in current_backup.get('assets', []) if isinstance(a, dict)}
+                    for item in dropped_r15:
+                        if number(item.get('id')) not in existing_backup_ids:
+                            current_backup.setdefault('assets', []).append(item)
+                            existing_backup_ids.add(number(item.get('id')))
+        elif previous_rig == 'R6' and new_rig == 'R15':
+            backup = backups.pop(uid_key, None)
+            if isinstance(backup, dict):
+                restored_assets = list(model.get('assets', []))
+                existing_ids = {number(a.get('id')) for a in restored_assets if isinstance(a, dict)}
+                existing_slots = {}
+                for a in restored_assets:
+                    if not isinstance(a, dict):
+                        continue
+                    k = body_assets.asset_type(a)
+                    if k in body_assets.BODY_TYPES:
+                        existing_slots[body_assets.BODY_TYPES[k]] = number(a.get('id'))
+                has_explicit_layered = assets_updated and any(
+                    body_assets.asset_type(a) in range(64, 73) for a in restored_assets if isinstance(a, dict)
+                )
+                for item in backup.get('assets', []):
+                    aid = number(item.get('id')) if isinstance(item, dict) else None
+                    if not aid or aid in existing_ids:
+                        continue
+                    r_kind = body_assets.asset_type(item)
+                    r_slot = body_assets.BODY_TYPES.get(r_kind)
+                    if r_slot:
+                        if r_slot not in existing_slots:
+                            restored_assets.append(copy.deepcopy(item))
+                            existing_ids.add(aid)
+                            existing_slots[r_slot] = aid
+                    elif not has_explicit_layered:
+                        restored_assets.append(copy.deepcopy(item))
+                        existing_ids.add(aid)
+                model['assets'] = restored_assets
+                for k, v in backup.get('scales', {}).items():
+                    supplied=patch.get('scales',{})
+                    unchanged=k in supplied and k in previous_scales and float(supplied[k])==float(previous_scales[k])
+                    if k not in supplied or unchanged:
+                        model.setdefault('scales', {})[k] = v
+                model = avatar_model.canonical(model)
+        elif previous_rig == 'R15' and new_rig == 'R15' and assets_updated:
+            backups.pop(uid_key, None)
+        if not backups:
+            self.data.pop('localR15SwitchBackups', None)
         body_assets.validate_selection(model)
         self.data.setdefault('localAvatars', {})[str(uid)] = model
         if emotes is not None:
             self.data.setdefault('localAvatarConfigurations',{}).setdefault(str(uid),{})['emotes']=emotes
             print(f'[LOCAL EMOTES] Saved {len(emotes)} equipped emote slots locally',flush=True)
         self.save()
+        self._record_avatar_transition(path,fields,patch,previous_rig,previous_assets,model)
         result = copy.deepcopy(baseline)
         result['avatarModel'] = copy.deepcopy(model)
         result.setdefault('avatarConfigurations', None)
         if emotes is not None:
             config=copy.deepcopy(result.get('avatarConfigurations') or {})
             config['emotes']=copy.deepcopy(emotes);result['avatarConfigurations']=config
-        print(f'[LOCAL EQUIP] Saved {len(enriched)} equipped assets locally; avatar write NOT forwarded', flush=True)
+        print(f'[LOCAL EQUIP] Saved {len(model.get("assets", []))} equipped assets locally; avatar write NOT forwarded', flush=True)
         return result
+
+    def _record_avatar_transition(self,path,fields,patch,previous_rig,previous_assets,model):
+        """Bounded local equipment diagnostics, without HTTP headers or credentials."""
+        history_path=self.path.parent/'avatar-rig-transition-history.json'
+        try:
+            try:history=json.loads(history_path.read_text())
+            except (OSError,ValueError):history=[]
+            if not isinstance(history,list):history=[]
+            history.append({'time':time.time(),'path':path,'updateTypes':fields.get('updateTypes'),
+                'request':{k:copy.deepcopy(patch[k]) for k in ('assets','assetIds','playerAvatarType','scales') if k in patch},
+                'before':{'rig':previous_rig,'assetIds':[a.get('id') for a in previous_assets if isinstance(a,dict)]},
+                'after':{'rig':model.get('playerAvatarType'),'assetIds':[a.get('id') for a in model.get('assets',[]) if isinstance(a,dict)]}})
+            history_path.write_text(json.dumps(history[-32:],indent=2),encoding='utf8')
+        except OSError:pass
 
     def observe(self, host, target, value):
         bundle_match=re.fullmatch(r'/v1/bundles/(\d+)/details',urlsplit(target).path)

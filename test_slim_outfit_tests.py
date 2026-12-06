@@ -7,6 +7,15 @@ from prepare_slim_outfit_tests import prepare
 
 
 class SlimOutfitSuiteTests(unittest.TestCase):
+    def test_r6_is_explicit_and_cannot_run_in_the_cloud_slim_place(self):
+        state={'activeUserId':123,'localAvatars':{'123':{'assets':[]}}}
+        target={'creatorType':'User','creatorId':123,'studioUserId':123,'placeId':12,'universeId':34}
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'R6.rbxmx'
+            with self.assertRaisesRegex(ValueError,'isolated local copy'):prepare(state,target,path,rig='R6')
+            prepare(state,target,path,local_copy=True,rig='R6')
+            self.assertEqual(json.loads(path.with_suffix('.cases.json').read_text())['rigType'],'R6')
+
     def test_only_owner_outfits_are_packaged_and_duplicate_models_are_not_retested(self):
         first={'assets':[{'id':5001,'assetType':{'id':41}}]}
         second={'assets':[{'id':5002,'assetType':{'id':42}}]}
